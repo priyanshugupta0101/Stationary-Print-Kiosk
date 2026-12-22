@@ -94,11 +94,10 @@ export const DirectSendView: React.FC<DirectSendViewProps> = ({
           <span>Direct Dispatch &amp; Backup Channels</span>
         </div>
         <h1 className="text-2xl sm:text-4xl font-extrabold text-slate-900 dark:text-slate-100 tracking-tight">
-          Send Documents via WhatsApp or Email
+          Send via WhatsApp or Email
         </h1>
-        <p className="text-sm sm:text-base text-slate-600 dark:text-slate-300 mt-2 font-medium">
-          If your web upload is stuck, slow, or you prefer mobile chat, click below to open
-          our WhatsApp chat or compose an email directly with your files.
+        <p className="text-sm text-slate-600 dark:text-slate-300 mt-2 font-medium">
+          Share your files directly with the counter desk.
         </p>
       </div>
 
@@ -118,12 +117,9 @@ export const DirectSendView: React.FC<DirectSendViewProps> = ({
               </span>
             </div>
 
-            <h2 className="text-xl font-extrabold text-slate-900 dark:text-slate-100 mb-1">
+            <h2 className="text-xl font-extrabold text-slate-900 dark:text-slate-100 mb-4">
               WhatsApp Print Dispatch
             </h2>
-            <p className="text-xs text-slate-500 dark:text-slate-400 mb-5">
-              Send PDFs, Word documents, or photos directly to our counter phone number.
-            </p>
 
             {/* Displayed Phone Number Pill */}
             <div className="bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 rounded-2xl p-4 mb-5 flex items-center justify-between">
@@ -153,28 +149,6 @@ export const DirectSendView: React.FC<DirectSendViewProps> = ({
                   </>
                 )}
               </button>
-            </div>
-
-            {/* Step-by-step checklist */}
-            <div className="space-y-2 mb-6 text-xs text-slate-600 dark:text-slate-300">
-              <div className="flex items-start space-x-2">
-                <span className="w-5 h-5 rounded-full bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 font-bold text-[11px] flex items-center justify-center shrink-0 mt-0.5">
-                  1
-                </span>
-                <span>Click the button below to open WhatsApp chat.</span>
-              </div>
-              <div className="flex items-start space-x-2">
-                <span className="w-5 h-5 rounded-full bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 font-bold text-[11px] flex items-center justify-center shrink-0 mt-0.5">
-                  2
-                </span>
-                <span>Attach your files and state your required copy count / color.</span>
-              </div>
-              <div className="flex items-start space-x-2">
-                <span className="w-5 h-5 rounded-full bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 font-bold text-[11px] flex items-center justify-center shrink-0 mt-0.5">
-                  3
-                </span>
-                <span>Collect your fresh prints at counter #{address ? '' : '1'}.</span>
-              </div>
             </div>
           </div>
 
@@ -207,12 +181,9 @@ export const DirectSendView: React.FC<DirectSendViewProps> = ({
               </span>
             </div>
 
-            <h2 className="text-xl font-extrabold text-slate-900 dark:text-slate-100 mb-1">
+            <h2 className="text-xl font-extrabold text-slate-900 dark:text-slate-100 mb-4">
               Email Print Dispatch
             </h2>
-            <p className="text-xs text-slate-500 dark:text-slate-400 mb-5">
-              Perfect for heavy PDFs, thesis files, design portfolios, or bulk documents up to 25MB.
-            </p>
 
             {/* Displayed Email Pill */}
             <div className="bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 rounded-2xl p-4 mb-5 flex items-center justify-between">
@@ -242,28 +213,6 @@ export const DirectSendView: React.FC<DirectSendViewProps> = ({
                   </>
                 )}
               </button>
-            </div>
-
-            {/* Step-by-step checklist */}
-            <div className="space-y-2 mb-6 text-xs text-slate-600 dark:text-slate-300">
-              <div className="flex items-start space-x-2">
-                <span className="w-5 h-5 rounded-full bg-indigo-100 dark:bg-indigo-950/60 text-indigo-800 dark:text-indigo-300 font-bold text-[11px] flex items-center justify-center shrink-0 mt-0.5">
-                  1
-                </span>
-                <span>Click the button below to launch your default email app.</span>
-              </div>
-              <div className="flex items-start space-x-2">
-                <span className="w-5 h-5 rounded-full bg-indigo-100 dark:bg-indigo-950/60 text-indigo-800 dark:text-indigo-300 font-bold text-[11px] flex items-center justify-center shrink-0 mt-0.5">
-                  2
-                </span>
-                <span>Attach your document files and enter your name and phone number.</span>
-              </div>
-              <div className="flex items-start space-x-2">
-                <span className="w-5 h-5 rounded-full bg-indigo-100 dark:bg-indigo-950/60 text-indigo-800 dark:text-indigo-300 font-bold text-[11px] flex items-center justify-center shrink-0 mt-0.5">
-                  3
-                </span>
-                <span>Our desk operator will print upon receiving your email.</span>
-              </div>
             </div>
           </div>
 

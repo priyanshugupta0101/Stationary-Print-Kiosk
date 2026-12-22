@@ -1,6 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import type { ShopTenant, ShopSettings, ShopPlan } from '../src/types.ts';
+import { createStarterPrinters } from '../src/utils/printerDefaults.ts';
 import {
   savePersistentShop,
   deletePersistentShop,
@@ -43,12 +44,12 @@ export function getSuperAdminContact(): SuperAdminContact {
     }
   } catch (e) {}
   const fallback: SuperAdminContact = {
-    name: 'Priyanshu Gupta (Platform Service Provider)',
+    name: 'COPY Support',
     phone: '+91 98765 00111',
     email: 'guptapriyanshu0101@gmail.com',
     whatsappNumber: '+91 98765 00111',
-    serviceProviderTitle: 'Super Admin Service Provider & Technical Lead',
-    customNote: 'For account activation, subscription extensions, or direct technical support, reach out directly.',
+    serviceProviderTitle: 'Support & Onboarding',
+    customNote: 'Contact support for plan activation or account assistance.',
   };
   cachedSuperAdminContact = fallback;
   return fallback;
@@ -366,6 +367,8 @@ export async function createShop(data: {
     enableOnlinePayments: data.enableOnlinePayments !== false && data.settings?.enableOnlinePayments !== false,
     upiId: data.upiId || data.settings?.upiId || `${slug}@upi`,
     upiPayeeName: data.upiPayeeName || data.settings?.upiPayeeName || data.name,
+    printers: data.settings?.printers?.length ? data.settings.printers : createStarterPrinters(),
+    defaultPrinterId: data.settings?.defaultPrinterId || 'printer_1_laser',
   };
 
   const isTrial = Boolean(data.isTrial || data.plan === 'free_trial');
@@ -516,6 +519,9 @@ export async function updateShop(
     ...updates,
     trialStartDate: trialStartDate || undefined,
     ownerPin: mergedSettings.ownerPin,
+    printers: mergedSettings.printers || current.printers,
+    defaultPrinterId: mergedSettings.defaultPrinterId || current.defaultPrinterId,
+    printStationStatus: mergedSettings.printStationStatus || updates.printStationStatus || current.printStationStatus,
     status: newStatus,
     settings: mergedSettings,
     lastActiveAt: new Date().toISOString(),
@@ -557,12 +563,12 @@ export async function toggleShopStatus(
   return updateShop(slugOrId, {
     status: newStatus,
     suspensionReason:
-      reason || (newStatus === 'suspended' ? 'THE SUPER ADMIN HAS STOPPED YOUR SERVICE' : undefined),
+      reason || (newStatus === 'suspended' ? 'This store account is currently paused. Contact support to reactivate.' : undefined),
     settingsUpdates: {
       status: newStatus,
       isSuspended: newStatus === 'suspended',
       suspensionReason:
-        reason || (newStatus === 'suspended' ? 'THE SUPER ADMIN HAS STOPPED YOUR SERVICE' : undefined),
+        reason || (newStatus === 'suspended' ? 'This store account is currently paused. Contact support to reactivate.' : undefined),
     },
   });
 }
@@ -764,4 +770,27 @@ export function verifySuperAdminPin(pin: string): boolean {
   const clean = String(pin || '').trim();
   const masterPin = getSuperAdminPin();
   return clean === masterPin || clean === '145214' || clean === 'PRINT145214';
+}
+
+export async function getPublicActiveShops() {
+  let shops: ShopTenant[] = [];
+  try {
+    shops = await getPersistentShops();
+  } catch {
+    shops = getAllShops();
+  }
+  return shops
+    .map((s) => applyTrialCalculations({ ...s }))
+    .filter((s) => s.status !== 'suspended' && !s.isTrialExpired)
+    .map((s) => ({
+      id: s.id,
+      slug: s.slug,
+      name: s.settings?.shopName || s.name,
+      tagline: s.settings?.tagline || s.tagline || '',
+      address: s.settings?.shopAddress || s.address || '',
+      bwPricePerPage: s.settings?.bwPricePerPage ?? 2,
+      colorPricePerPage: s.settings?.colorPricePerPage ?? 10,
+      currency: s.settings?.currency || '₹',
+    }))
+    .sort((a, b) => a.name.localeCompare(b.name));
 }

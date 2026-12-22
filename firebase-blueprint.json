@@ -26,7 +26,10 @@
         "createdAt": { "type": "string" },
         "lastActiveAt": { "type": "string" },
         "totalJobsCount": { "type": "number" },
-        "totalRevenue": { "type": "number" }
+        "totalRevenue": { "type": "number" },
+        "defaultPrinterId": { "type": "string" },
+        "printers": { "type": "array" },
+        "printStationStatus": { "type": "object" }
       },
       "required": ["id", "slug", "name", "status"]
     },
@@ -50,6 +53,27 @@
       },
       "required": ["id", "otp", "status", "paymentStatus"]
     },
+    "PrintDispatch": {
+      "title": "PrintDispatch",
+      "description": "Hardware print dispatch queue item targeted to a specific shop printer",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "jobId": { "type": "string" },
+        "otp": { "type": "string" },
+        "shopId": { "type": "string" },
+        "shopSlug": { "type": "string" },
+        "printerId": { "type": "string" },
+        "printerName": { "type": "string" },
+        "systemPrinterName": { "type": "string" },
+        "status": { "type": "string", "enum": ["queued", "printing", "completed", "failed"] },
+        "error": { "type": "string" },
+        "createdAt": { "type": "string" },
+        "updatedAt": { "type": "string" },
+        "completedAt": { "type": "string" }
+      },
+      "required": ["id", "jobId", "shopSlug", "printerId", "printerName", "status"]
+    },
     "SuperAdminConfig": {
       "title": "SuperAdminConfig",
       "description": "Global super admin platform configuration and contact details",
@@ -68,6 +92,10 @@
     "/print_jobs/{jobId}": {
       "schema": { "$ref": "#/entities/PrintJob" },
       "description": "Collection of all customer print orders and pickup OTPs"
+    },
+    "/print_dispatch/{dispatchId}": {
+      "schema": { "$ref": "#/entities/PrintDispatch" },
+      "description": "Queue of hardware print commands sent from the Owner Desk to the counter PC Print Station"
     },
     "/super_admin_config/{configId}": {
       "schema": { "$ref": "#/entities/SuperAdminConfig" },

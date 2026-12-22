@@ -67,6 +67,61 @@ export interface PrintJob {
   notes?: string;
 }
 
+export type PrinterDeviceType =
+  | 'laser_bw'
+  | 'inkjet_color'
+  | 'glossy_photo'
+  | 'heavy_stock'
+  | 'multifunction';
+
+export interface ShopPrinterDevice {
+  id: string;
+  name: string;
+  systemPrinterName: string;
+  type: PrinterDeviceType;
+  paperSizes?: PaperSize[];
+  isDefault?: boolean;
+  isOnline?: boolean;
+  supportsDuplex?: boolean;
+  lastSeenAt?: string;
+}
+
+export interface PrintStationStatus {
+  connected: boolean;
+  pcName?: string;
+  platform?: string;
+  lastHeartbeatAt?: string;
+  agentVersion?: string;
+}
+
+export type PrintDispatchStatus = 'queued' | 'printing' | 'completed' | 'failed';
+
+export interface PrintDispatchJob {
+  id: string;
+  jobId: string;
+  otp: string;
+  shopId: string;
+  shopSlug: string;
+  printerId: string;
+  printerName: string;
+  systemPrinterName: string;
+  files: UploadedFileMeta[];
+  settings: {
+    copies?: number;
+    colorMode?: ColorMode;
+    paperSize?: PaperSize;
+    duplex?: DuplexMode;
+    orientation?: OrientationOption;
+    scale?: ScaleOption;
+    rotation?: number;
+  };
+  status: PrintDispatchStatus;
+  error?: string;
+  createdAt: string;
+  updatedAt: string;
+  completedAt?: string;
+}
+
 export interface ShopSettings {
   shopId?: string;
   shopSlug?: string;
@@ -89,6 +144,9 @@ export interface ShopSettings {
   upiPayeeName?: string; // Payee/Merchant name shown in GPay
   upiAccountType?: 'personal' | 'merchant'; // 'personal' (FamPay/P2P) or 'merchant' (Business current account)
   customQrCodeUrl?: string; // Optional custom QR code image
+  printers?: ShopPrinterDevice[]; // Connected physical printers for this shop
+  defaultPrinterId?: string;
+  printStationStatus?: PrintStationStatus;
   status?: ShopStatus;
   isSuspended?: boolean;
   suspensionReason?: string;
@@ -159,6 +217,9 @@ export interface ShopTenant {
   daysLeftInTrial?: number;
   hoursLeftInTrial?: number;
   ownerPin?: string;
+  printers?: ShopPrinterDevice[];
+  defaultPrinterId?: string;
+  printStationStatus?: PrintStationStatus;
   settings: ShopSettings;
 }
 

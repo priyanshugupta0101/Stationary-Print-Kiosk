@@ -105,6 +105,7 @@ export const CustomerQrModal: React.FC<CustomerQrModalProps> = ({
         contactPhone: shopSettings?.contactPhone,
         contactEmail: shopSettings?.contactEmail,
         whatsappNumber: shopSettings?.whatsappNumber,
+        upiId: shopSettings?.enableOnlinePayments ? shopSettings?.upiId : undefined,
         currency,
         bwPricePerPage: bwRate,
         colorPricePerPage: colorRate,
@@ -112,10 +113,10 @@ export const CustomerQrModal: React.FC<CustomerQrModalProps> = ({
         customerUrl,
       });
 
-      const cleanFilename = `${effectiveShopName.replace(/[^a-z0-9]/gi, '-').toLowerCase()}-wall-poster.png`;
+      const cleanFilename = `${effectiveShopName.replace(/[^a-z0-9]/gi, '-').toLowerCase()}-standee-poster.png`;
       downloadImage(posterDataUrl, cleanFilename);
 
-      setDownloadSuccess('Wall poster downloaded! Ready to print & stick on the wall.');
+      setDownloadSuccess('Counter poster downloaded and ready for print.');
       setTimeout(() => setDownloadSuccess(null), 4000);
     } catch (err: any) {
       console.error('Failed to generate poster:', err);
@@ -138,6 +139,7 @@ export const CustomerQrModal: React.FC<CustomerQrModalProps> = ({
         contactPhone: shopSettings?.contactPhone,
         contactEmail: shopSettings?.contactEmail,
         whatsappNumber: shopSettings?.whatsappNumber,
+        upiId: shopSettings?.enableOnlinePayments ? shopSettings?.upiId : undefined,
         currency,
         bwPricePerPage: bwRate,
         colorPricePerPage: colorRate,
@@ -182,15 +184,12 @@ export const CustomerQrModal: React.FC<CustomerQrModalProps> = ({
             <div>
               <div className="flex items-center space-x-2">
                 <h3 className="text-base sm:text-lg font-extrabold text-slate-900 dark:text-slate-100 tracking-tight">
-                  Customer Upload QR &amp; Wall Poster
+                  Store QR &amp; Standee Poster
                 </h3>
                 <span className="hidden xs:inline-flex items-center text-[10px] font-bold text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/60 px-2 py-0.5 rounded-full border border-emerald-200 dark:border-emerald-800">
-                  Ready to Print
+                  A4 Print Ready
                 </span>
               </div>
-              <p className="text-xs text-slate-500 dark:text-slate-400 font-medium">
-                Download a poster with instructions to stick on your shop wall or counter
-              </p>
             </div>
           </div>
 
@@ -297,160 +296,132 @@ export const CustomerQrModal: React.FC<CustomerQrModalProps> = ({
                 </div>
               </div>
 
-              {/* The Visual Poster Card */}
+              {/* Upgraded Commercial Standee Poster Card */}
               <div
                 id="printable-poster-mockup"
-                className="bg-white border-4 border-slate-900 rounded-3xl shadow-xl p-6 sm:p-8 max-w-xl mx-auto relative text-slate-900 overflow-hidden"
+                className="bg-white border-2 border-slate-950 rounded-3xl shadow-xl max-w-xl mx-auto relative text-slate-900 overflow-hidden"
               >
-                {/* 1. Top Center: Stationery Shop Name (Clean, Bold, No Clutter) */}
-                <div className="text-center mb-6 pt-2">
-                  <div className="inline-block px-3 py-1 rounded-full bg-indigo-50 border border-indigo-100 text-indigo-700 text-[10px] font-black uppercase tracking-wider mb-2">
-                    Self-Service Document Printing
+                {/* Dark Navy Header Band */}
+                <div className="bg-slate-950 text-white px-6 pt-7 pb-6 text-center border-b-4 border-indigo-600">
+                  <div className="inline-block px-3 py-1 rounded-md bg-slate-900 border border-slate-700 text-indigo-300 text-[10px] font-extrabold uppercase tracking-widest mb-2.5">
+                    Self-Service Print Counter
                   </div>
-                  <h2 className="text-2xl sm:text-3xl font-black tracking-tight text-slate-950 uppercase">
+                  <h2 className="text-2xl sm:text-3xl font-black tracking-tight uppercase leading-tight">
                     {effectiveShopName}
                   </h2>
-                  <div className="w-16 h-1 bg-indigo-600 rounded-full mx-auto mt-2.5" />
+                  {(shopSettings?.shopAddress || shopSettings?.tagline) && (
+                    <p className="text-xs text-slate-400 font-medium mt-1 truncate max-w-md mx-auto">
+                      {shopSettings?.shopAddress || shopSettings?.tagline}
+                    </p>
+                  )}
                 </div>
 
-                {/* 2. Central Main QR Code Stage */}
-                <div className="bg-slate-50 border-2 border-slate-200 rounded-2xl p-5 text-center mb-6 shadow-inner">
-                  <h3 className="text-lg sm:text-xl font-black text-slate-900 tracking-tight mb-0.5">
-                    SCAN TO PRINT
-                  </h3>
-                  <p className="text-xs text-slate-500 mb-4">
-                    Point your phone camera or Google Lens at this code
-                  </p>
+                <div className="p-6 sm:p-8 space-y-6">
+                  {/* Central Main QR Code Stage */}
+                  <div className="bg-slate-50 border border-slate-200 rounded-2xl p-5 sm:p-6 text-center">
+                    <h3 className="text-xl font-black text-slate-950 tracking-tight">
+                      SCAN TO PRINT
+                    </h3>
+                    <p className="text-xs text-slate-500 font-medium mt-0.5 mb-4">
+                      Scan with your phone camera to upload files
+                    </p>
 
-                  <div className="inline-block p-4 bg-white rounded-2xl border-2 border-slate-900 shadow-md relative group">
-                    {/* Cool Viewfinder Corner Brackets */}
-                    <div className="absolute top-1.5 left-1.5 w-5 h-5 border-t-4 border-l-4 border-indigo-600 rounded-tl-sm" />
-                    <div className="absolute top-1.5 right-1.5 w-5 h-5 border-t-4 border-r-4 border-indigo-600 rounded-tr-sm" />
-                    <div className="absolute bottom-1.5 left-1.5 w-5 h-5 border-b-4 border-l-4 border-indigo-600 rounded-bl-sm" />
-                    <div className="absolute bottom-1.5 right-1.5 w-5 h-5 border-b-4 border-r-4 border-indigo-600 rounded-br-sm" />
+                    <div className="inline-block p-4 bg-white rounded-2xl border-2 border-slate-950 shadow-sm relative">
+                      <div className="absolute top-1.5 left-1.5 w-5 h-5 border-t-4 border-l-4 border-indigo-600 rounded-tl-sm" />
+                      <div className="absolute top-1.5 right-1.5 w-5 h-5 border-t-4 border-r-4 border-indigo-600 rounded-tr-sm" />
+                      <div className="absolute bottom-1.5 left-1.5 w-5 h-5 border-b-4 border-l-4 border-indigo-600 rounded-bl-sm" />
+                      <div className="absolute bottom-1.5 right-1.5 w-5 h-5 border-b-4 border-r-4 border-indigo-600 rounded-br-sm" />
 
-                    {qrDataUrl ? (
-                      <img
-                        src={qrDataUrl}
-                        alt="Customer Upload QR"
-                        className="w-48 h-48 sm:w-60 sm:h-60 object-contain"
-                      />
-                    ) : (
-                      <div className="w-48 h-48 sm:w-60 sm:h-60 flex items-center justify-center text-xs text-slate-400">
-                        Loading QR code...
-                      </div>
-                    )}
+                      {qrDataUrl ? (
+                        <img
+                          src={qrDataUrl}
+                          alt="Customer Upload QR"
+                          className="w-48 h-48 sm:w-56 sm:h-56 object-contain"
+                        />
+                      ) : (
+                        <div className="w-48 h-48 sm:w-56 sm:h-56 flex items-center justify-center text-xs text-slate-400">
+                          Loading QR code...
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="mt-4">
+                      <span className="inline-block text-[11px] font-mono font-bold text-slate-700 bg-white px-3.5 py-1.5 rounded-lg border border-slate-200 max-w-full truncate">
+                        {customerUrl.replace(/^https?:\/\//, '')}
+                      </span>
+                    </div>
                   </div>
 
-                  <div className="mt-3.5">
-                    <span className="text-[11px] font-mono font-bold text-slate-600 bg-white px-3 py-1 rounded-full border border-slate-200 shadow-2xs">
-                      Portal: {customerUrl.replace(/^https?:\/\//, '')}
-                    </span>
-                  </div>
-                </div>
-
-                {/* 3. Steps Directly Below QR */}
-                <div className="mb-6">
-                  <div className="text-center mb-3">
-                    <span className="text-xs font-black uppercase tracking-wider text-slate-900">
-                      How It Works
-                    </span>
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                    {/* Step 1 */}
-                    <div className="bg-white border border-slate-200 rounded-xl p-3 flex items-start space-x-2.5 shadow-2xs">
-                      <div className="w-6 h-6 rounded-full bg-sky-50 text-sky-700 border border-sky-300 flex items-center justify-center text-xs font-black shrink-0">
+                  {/* Clean 3-Step Strip */}
+                  <div className="grid grid-cols-3 gap-2.5 text-center">
+                    <div className="bg-white border border-slate-200 rounded-xl p-3">
+                      <div className="w-6 h-6 rounded-full bg-slate-900 text-white text-xs font-black flex items-center justify-center mx-auto mb-1.5">
                         1
                       </div>
-                      <div>
-                        <h4 className="text-xs font-black text-slate-900">Scan QR Code</h4>
-                        <p className="text-[11px] text-slate-500 leading-snug mt-0.5">
-                          Open phone camera &amp; tap the banner link.
-                        </p>
-                      </div>
+                      <h4 className="text-xs font-black text-slate-900">Scan QR</h4>
+                      <p className="text-[10px] text-slate-500 mt-0.5">Open link</p>
                     </div>
-
-                    {/* Step 2 */}
-                    <div className="bg-white border border-slate-200 rounded-xl p-3 flex items-start space-x-2.5 shadow-2xs">
-                      <div className="w-6 h-6 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-300 flex items-center justify-center text-xs font-black shrink-0">
+                    <div className="bg-white border border-slate-200 rounded-xl p-3">
+                      <div className="w-6 h-6 rounded-full bg-indigo-600 text-white text-xs font-black flex items-center justify-center mx-auto mb-1.5">
                         2
                       </div>
-                      <div>
-                        <h4 className="text-xs font-black text-slate-900">Upload Documents</h4>
-                        <p className="text-[11px] text-slate-500 leading-snug mt-0.5">
-                          Pick PDF, Word, images &amp; pick B/W or Color.
-                        </p>
-                      </div>
+                      <h4 className="text-xs font-black text-slate-900">Upload File</h4>
+                      <p className="text-[10px] text-slate-500 mt-0.5">Pick B/W or Color</p>
                     </div>
-
-                    {/* Step 3 */}
-                    <div className="bg-white border border-slate-200 rounded-xl p-3 flex items-start space-x-2.5 shadow-2xs">
-                      <div className="w-6 h-6 rounded-full bg-amber-50 text-amber-700 border border-amber-300 flex items-center justify-center text-xs font-black shrink-0">
+                    <div className="bg-white border border-slate-200 rounded-xl p-3">
+                      <div className="w-6 h-6 rounded-full bg-emerald-600 text-white text-xs font-black flex items-center justify-center mx-auto mb-1.5">
                         3
                       </div>
-                      <div>
-                        <h4 className="text-xs font-black text-slate-900">Get 4-Digit Code</h4>
-                        <p className="text-[11px] text-slate-500 leading-snug mt-0.5">
-                          Instant 4-digit pickup code shown on phone.
-                        </p>
-                      </div>
-                    </div>
-
-                    {/* Step 4 */}
-                    <div className="bg-white border border-slate-200 rounded-xl p-3 flex items-start space-x-2.5 shadow-2xs">
-                      <div className="w-6 h-6 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-300 flex items-center justify-center text-xs font-black shrink-0">
-                        4
-                      </div>
-                      <div>
-                        <h4 className="text-xs font-black text-slate-900">Collect at Counter</h4>
-                        <p className="text-[11px] text-slate-500 leading-snug mt-0.5">
-                          Share code with desk operator to print.
-                        </p>
-                      </div>
-                    </div>
-                  </div>
-                </div>
-
-                {/* 4. Bottom: Printing Rates & Price Details */}
-                <div className="bg-slate-950 rounded-2xl p-4 sm:p-5 text-white shadow-md">
-                  <div className="text-center mb-3">
-                    <span className="text-[10px] sm:text-xs font-black uppercase tracking-widest text-slate-400">
-                      ⚡ Printing Rates (A4 Laser Quality)
-                    </span>
-                  </div>
-
-                  <div className="grid grid-cols-2 gap-3">
-                    {/* B/W Rate Card */}
-                    <div className="bg-slate-900 border border-slate-800 rounded-xl p-3 text-center">
-                      <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block mb-0.5">
-                        Black &amp; White
-                      </span>
-                      <div className="text-2xl sm:text-3xl font-black text-white">
-                        {currency}{bwRate}
-                      </div>
-                      <span className="text-[9px] font-semibold text-slate-400 uppercase">
-                        per single page
-                      </span>
-                    </div>
-
-                    {/* Color Rate Card */}
-                    <div className="bg-indigo-950 border border-indigo-900 rounded-xl p-3 text-center">
-                      <span className="text-[10px] font-bold text-indigo-300 uppercase tracking-wider block mb-0.5">
-                        Color Print
-                      </span>
-                      <div className="text-2xl sm:text-3xl font-black text-indigo-200">
-                        {currency}{colorRate}
-                      </div>
-                      <span className="text-[9px] font-semibold text-indigo-400 uppercase">
-                        per single page
-                      </span>
+                      <h4 className="text-xs font-black text-slate-900">Share OTP</h4>
+                      <p className="text-[10px] text-slate-500 mt-0.5">Collect prints</p>
                     </div>
                   </div>
 
-                  <div className="text-center mt-3 pt-2 border-t border-slate-800/80 text-[10px] text-slate-400">
-                    Fast • Private • Secure — Printed instantly at the desk
+                  {/* Bottom Rates Card */}
+                  <div className="bg-slate-950 rounded-2xl p-4 sm:p-5 text-white">
+                    <div className="text-center mb-3">
+                      <span className="text-[10px] font-extrabold uppercase tracking-widest text-slate-400">
+                        Printing Rates • Per Page
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-3">
+                      <div className="bg-slate-900 border border-slate-800 rounded-xl p-3 text-center">
+                        <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block mb-0.5">
+                          Black &amp; White
+                        </span>
+                        <div className="text-2xl sm:text-3xl font-black text-white tabular-nums">
+                          {currency}{bwRate}
+                        </div>
+                        <span className="text-[9px] font-semibold text-slate-400 uppercase">
+                          Standard A4
+                        </span>
+                      </div>
+
+                      <div className="bg-indigo-950 border border-indigo-700 rounded-xl p-3 text-center">
+                        <span className="text-[10px] font-bold text-indigo-300 uppercase tracking-wider block mb-0.5">
+                          Full Color
+                        </span>
+                        <div className="text-2xl sm:text-3xl font-black text-white tabular-nums">
+                          {currency}{colorRate}
+                        </div>
+                        <span className="text-[9px] font-semibold text-indigo-300 uppercase">
+                          High-Quality Color
+                        </span>
+                      </div>
+                    </div>
                   </div>
+
+                  {(shopSettings?.enableOnlinePayments && shopSettings?.upiId) || shopSettings?.contactPhone ? (
+                    <div className="text-center text-[11px] font-bold text-slate-500 pt-1">
+                      {[
+                        shopSettings?.enableOnlinePayments && shopSettings?.upiId ? `UPI: ${shopSettings.upiId}` : '',
+                        shopSettings?.contactPhone ? `Desk: ${shopSettings.contactPhone}` : '',
+                      ]
+                        .filter(Boolean)
+                        .join('  •  ')}
+                    </div>
+                  ) : null}
                 </div>
               </div>
             </div>
@@ -462,11 +433,8 @@ export const CustomerQrModal: React.FC<CustomerQrModalProps> = ({
                   <Smartphone className="w-6 h-6" />
                 </div>
                 <h3 className="text-lg font-extrabold text-slate-900 dark:text-slate-100 tracking-tight">
-                  Direct Screen QR Code
+                  Store QR Code
                 </h3>
-                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                  Point customer's phone camera directly at this screen to upload files
-                </p>
               </div>
 
               {/* QR Code Container */}
@@ -479,18 +447,14 @@ export const CustomerQrModal: React.FC<CustomerQrModalProps> = ({
                   />
                 ) : (
                   <div className="w-52 h-52 sm:w-64 sm:h-64 flex items-center justify-center text-xs text-slate-400">
-                    Generating counter QR...
+                    Generating QR...
                   </div>
                 )}
-                <div className="mt-3 flex items-center space-x-1.5 text-[11px] font-extrabold text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/60 px-3 py-1 rounded-full border border-emerald-200 dark:border-emerald-800">
-                  <Wifi className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
-                  <span>Real-Time Two-Device Connection Ready</span>
-                </div>
 
                 <button
                   type="button"
                   onClick={handleDownloadQrOnly}
-                  className="mt-3 text-xs font-bold text-indigo-600 dark:text-yellow-400 hover:text-indigo-800 dark:hover:text-yellow-300 flex items-center space-x-1 cursor-pointer"
+                  className="mt-4 text-xs font-bold text-indigo-600 dark:text-yellow-400 hover:text-indigo-800 dark:hover:text-yellow-300 flex items-center space-x-1 cursor-pointer"
                 >
                   <Download className="w-3.5 h-3.5" />
                   <span>Download QR Image PNG</span>
@@ -502,10 +466,10 @@ export const CustomerQrModal: React.FC<CustomerQrModalProps> = ({
                 <div>
                   <div className="flex items-center justify-between mb-1.5">
                     <label className="text-[11px] font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wider block">
-                      Customer Upload Link (Phone A)
+                      Customer Upload Link
                     </label>
                     <span className="text-[10px] font-bold text-indigo-700 dark:text-yellow-400 bg-indigo-50 dark:bg-indigo-950/60 px-2 py-0.5 rounded-full border border-indigo-200 dark:border-indigo-800">
-                      Customer Link
+                      Public Portal
                     </span>
                   </div>
                   <div className="flex items-center space-x-2">
@@ -538,10 +502,10 @@ export const CustomerQrModal: React.FC<CustomerQrModalProps> = ({
                 <div>
                   <div className="flex items-center justify-between mb-1.5">
                     <label className="text-[11px] font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wider block">
-                      Owner Desk Link (Phone B)
+                      Counter Desk Link
                     </label>
                     <span className="text-[10px] font-bold text-slate-600 dark:text-slate-300 bg-slate-100 dark:bg-slate-800 px-2 py-0.5 rounded-full border border-slate-200 dark:border-slate-700">
-                      Counter Console
+                      Owner Console
                     </span>
                   </div>
                   <div className="flex items-center space-x-2">
@@ -579,7 +543,7 @@ export const CustomerQrModal: React.FC<CustomerQrModalProps> = ({
         <div className="p-4 sm:p-5 border-t border-slate-200/80 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-900/90 flex flex-col sm:flex-row items-center justify-between gap-3 shrink-0">
           <div className="flex items-center space-x-2 text-xs text-slate-500 dark:text-slate-400 font-medium">
             <ShieldCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
-            <span>High-resolution 300-DPI poster image suitable for wall mounting</span>
+            <span>Print-ready 300-DPI A4 poster</span>
           </div>
 
           <div className="flex items-center space-x-2 w-full sm:w-auto">

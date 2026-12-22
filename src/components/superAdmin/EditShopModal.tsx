@@ -88,7 +88,7 @@ export const EditShopModal: React.FC<EditShopModalProps> = ({
       shopAddress: address.trim(),
       status,
       isSuspended: status === 'suspended',
-      suspensionReason: status === 'suspended' ? 'THE SUPER ADMIN HAS STOPPED YOUR SERVICE' : undefined,
+      suspensionReason: status === 'suspended' ? 'Store account paused. Contact support to reactivate.' : undefined,
       plan,
       isTrial: isTrialPlan,
       trialDurationDays,
@@ -278,9 +278,8 @@ export const EditShopModal: React.FC<EditShopModalProps> = ({
                   <option value="suspended">Suspended / Stopped</option>
                 </select>
                 {status === 'suspended' && (
-                  <p className="mt-1 text-[11px] text-rose-600 dark:text-rose-400 font-semibold flex items-center gap-1">
-                    <span>⛔</span>
-                    <span>Owner will be blocked with &quot;THE SUPER ADMIN HAS STOPPED YOUR SERVICE&quot;</span>
+                  <p className="mt-1 text-[11px] text-rose-600 dark:text-rose-400 font-semibold">
+                    Desk access will be paused until reactivated.
                   </p>
                 )}
               </div>
@@ -418,7 +417,7 @@ export const EditShopModal: React.FC<EditShopModalProps> = ({
                 className="w-full px-3 py-2 text-sm border-2 border-amber-300 dark:border-amber-600 bg-white dark:bg-slate-900 rounded-xl focus:ring-2 focus:ring-amber-500 outline-none font-mono font-black text-center tracking-widest text-slate-900 dark:text-amber-100"
               />
               <p className="text-[10px] text-amber-900/80 dark:text-amber-300/80 mt-1 font-medium">
-                The shopkeeper can ONLY log in using this PIN.
+                Required to unlock Store Owner Console.
               </p>
             </div>
           </div>

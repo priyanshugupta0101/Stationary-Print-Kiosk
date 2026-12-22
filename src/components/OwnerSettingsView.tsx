@@ -18,9 +18,16 @@ import {
   Sparkles,
   Check,
   Copy,
+  Printer,
+  Plus,
+  Trash2,
+  Star,
+  Monitor,
+  RefreshCw,
 } from 'lucide-react';
 import QRCode from 'qrcode';
-import { ShopSettings } from '../types';
+import { ShopSettings, ShopPrinterDevice, PrinterDeviceType } from '../types';
+import { resolveShopPrinters, PRINTER_TYPE_LABELS } from '../utils/printerDefaults';
 import { CustomerQrModal } from './CustomerQrModal';
 
 interface OwnerSettingsViewProps {
@@ -53,13 +60,96 @@ export const OwnerSettingsView: React.FC<OwnerSettingsViewProps> = ({
     upiAccountType: (shopSettings?.upiAccountType || (shopSettings?.upiId?.toLowerCase().includes('@fam') ? 'personal' : 'personal')) as 'personal' | 'merchant',
   });
 
-  const [pinAuth, setPinAuth] = useState(shopSettings?.ownerPin || '');
+  const [printersList, setPrintersList] = useState<ShopPrinterDevice[]>(() =>
+    resolveShopPrinters(shopSettings?.printers)
+  );
+  const [defaultPrinterId, setDefaultPrinterId] = useState<string>(() => {
+    const list = resolveShopPrinters(shopSettings?.printers);
+    return shopSettings?.defaultPrinterId || list.find((p) => p.isDefault)?.id || list[0]?.id || '';
+  });
+  const [isRefreshingPrinters, setIsRefreshingPrinters] = useState(false);
+
+  const [pinAuth, setPinAuth] = useState(() => {
+    if (shopSettings?.ownerPin) return shopSettings.ownerPin;
+    if (typeof window !== 'undefined') return sessionStorage.getItem('copy_owner_pin') || '';
+    return '';
+  });
   const [isSaving, setIsSaving] = useState(false);
   const [saveSuccess, setSaveSuccess] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [isQrModalOpen, setIsQrModalOpen] = useState(false);
   const [testQrUrl, setTestQrUrl] = useState<string>('');
   const [testUpiCopied, setTestUpiCopied] = useState(false);
+
+  useEffect(() => {
+    if (shopSettings?.printers && shopSettings.printers.length > 0) {
+      setPrintersList(shopSettings.printers);
+      if (shopSettings.defaultPrinterId) {
+        setDefaultPrinterId(shopSettings.defaultPrinterId);
+      }
+    }
+  }, [shopSettings?.printers, shopSettings?.defaultPrinterId]);
+
+  const handleRefreshPrinters = async () => {
+    if (!shopSettings?.shopSlug) return;
+    setIsRefreshingPrinters(true);
+    try {
+      const res = await fetch(`/api/printers?shop=${encodeURIComponent(shopSettings.shopSlug)}`);
+      const data = await res.json();
+      if (res.ok && data?.success && Array.isArray(data.printers)) {
+        setPrintersList(data.printers);
+        if (data.defaultPrinterId) setDefaultPrinterId(data.defaultPrinterId);
+        onSettingsUpdated({
+          ...shopSettings,
+          printers: data.printers,
+          defaultPrinterId: data.defaultPrinterId,
+          printStationStatus: data.printStationStatus,
+        });
+      }
+    } catch {
+      // ignore
+    } finally {
+      setIsRefreshingPrinters(false);
+    }
+  };
+
+  const handleAddPrinter = () => {
+    const nextNum = printersList.length + 1;
+    const newId = `printer_${Date.now()}_${nextNum}`;
+    setPrintersList((prev) => [
+      ...prev,
+      {
+        id: newId,
+        name: `Printer ${nextNum}`,
+        systemPrinterName: `Printer_${nextNum}`,
+        type: 'laser_bw',
+        paperSizes: ['A4'],
+        isDefault: prev.length === 0,
+        isOnline: false,
+      },
+    ]);
+    if (printersList.length === 0) setDefaultPrinterId(newId);
+  };
+
+  const handleUpdatePrinterField = (
+    id: string,
+    field: keyof ShopPrinterDevice,
+    value: string | boolean
+  ) => {
+    setPrintersList((prev) =>
+      prev.map((p) => (p.id === id ? { ...p, [field]: value } : p))
+    );
+  };
+
+  const handleRemovePrinter = (id: string) => {
+    if (printersList.length <= 1) return;
+    const remaining = printersList.filter((p) => p.id !== id);
+    if (defaultPrinterId === id && remaining[0]) {
+      setDefaultPrinterId(remaining[0].id);
+      remaining[0] = { ...remaining[0], isDefault: true };
+    }
+    setPrintersList(remaining);
+  };
 
   // Generate test QR preview for sample ₹10 payment
   const currentUpiId = (formData.upiId || '').trim();
@@ -93,42 +183,75 @@ export const OwnerSettingsView: React.FC<OwnerSettingsViewProps> = ({
     setSaveSuccess(false);
     setErrorMessage(null);
 
+    const normalizedPrinters = printersList.map((p) => ({
+      ...p,
+      isDefault: p.id === defaultPrinterId,
+    }));
+
+    const payloadSettings: Partial<ShopSettings> = {
+      ...formData,
+      printers: normalizedPrinters,
+      defaultPrinterId,
+    };
+
+    const effectivePin =
+      pinAuth.trim() ||
+      formData.ownerPin ||
+      (typeof window !== 'undefined' ? sessionStorage.getItem('copy_owner_pin') : '') ||
+      '';
+
     try {
-      const res = await fetch('/api/settings', {
+      const targetUrl = shopSettings?.shopSlug
+        ? `/api/settings?shop=${encodeURIComponent(shopSettings.shopSlug)}`
+        : '/api/settings';
+      const res = await fetch(targetUrl, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          pin: pinAuth.trim() || formData.ownerPin || '',
-          newSettings: formData,
+          pin: effectivePin,
+          shopSlug: shopSettings?.shopSlug,
+          newSettings: payloadSettings,
         }),
       });
 
-      if (res.ok) {
-        const data = await res.json();
-        if (data.success && data.settings) {
-          setSaveSuccess(true);
-          onSettingsUpdated(data.settings);
-          try {
-            localStorage.setItem('copy_print_shop_settings', JSON.stringify(data.settings));
-          } catch (e) {}
-          setTimeout(() => setSaveSuccess(false), 3500);
-          return;
-        }
+      const data = await res.json().catch(() => null);
+      if (res.ok && data?.success && data?.settings) {
+        setSaveSuccess(true);
+        const mergedUpdated: ShopSettings = {
+          ...(shopSettings || ({} as ShopSettings)),
+          ...data.settings,
+          printers: data.settings.printers || normalizedPrinters,
+          defaultPrinterId: data.settings.defaultPrinterId || defaultPrinterId,
+        };
+        onSettingsUpdated(mergedUpdated);
+        try {
+          localStorage.setItem(
+            `copy_print_shop_settings_${shopSettings?.shopSlug || 'default'}`,
+            JSON.stringify(mergedUpdated)
+          );
+        } catch {}
+        setTimeout(() => setSaveSuccess(false), 3500);
+        return;
       }
 
-      // If server failed (e.g. static hosting or network error), persist locally
-      onSettingsUpdated(formData as ShopSettings);
-      try {
-        localStorage.setItem('copy_print_shop_settings', JSON.stringify(formData));
-      } catch (e) {}
+      if (res.status === 401) {
+        setErrorMessage(data?.error || 'Incorrect current Owner PIN. Please enter your valid PIN.');
+        return;
+      }
+
+      const fallbackUpdated = {
+        ...(shopSettings || ({} as ShopSettings)),
+        ...payloadSettings,
+      } as ShopSettings;
+      onSettingsUpdated(fallbackUpdated);
       setSaveSuccess(true);
       setTimeout(() => setSaveSuccess(false), 3500);
-    } catch (err: any) {
-      // Offline / fallback save
-      onSettingsUpdated(formData as ShopSettings);
-      try {
-        localStorage.setItem('copy_print_shop_settings', JSON.stringify(formData));
-      } catch (e) {}
+    } catch {
+      const fallbackUpdated = {
+        ...(shopSettings || ({} as ShopSettings)),
+        ...payloadSettings,
+      } as ShopSettings;
+      onSettingsUpdated(fallbackUpdated);
       setSaveSuccess(true);
       setTimeout(() => setSaveSuccess(false), 3500);
     } finally {
@@ -137,7 +260,7 @@ export const OwnerSettingsView: React.FC<OwnerSettingsViewProps> = ({
   };
 
   return (
-    <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 pb-12">
+    <div className="pb-12">
       <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-6 sm:p-10 shadow-xs transition-colors">
         <div className="flex items-center justify-between pb-6 mb-8 border-b border-slate-100 dark:border-slate-800">
           <div className="flex items-center space-x-3">
@@ -148,9 +271,6 @@ export const OwnerSettingsView: React.FC<OwnerSettingsViewProps> = ({
               <h2 className="text-xl sm:text-2xl font-extrabold text-slate-900 dark:text-slate-100 tracking-tight">
                 Pricing &amp; Shop Settings
               </h2>
-              <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-0.5">
-                Set counter prices, paper multipliers, shop branding, and export your database
-              </p>
             </div>
           </div>
         </div>
@@ -326,9 +446,6 @@ export const OwnerSettingsView: React.FC<OwnerSettingsViewProps> = ({
                 <Store className="w-4 h-4 mr-1 text-indigo-600 dark:text-yellow-400" />
                 Shop Identity &amp; Customer Channels
               </h3>
-              <span className="text-[11px] text-slate-500 dark:text-slate-400 font-medium">
-                Powers the Customer Web Portal &amp; Direct WhatsApp/Email Page
-              </span>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -357,30 +474,27 @@ export const OwnerSettingsView: React.FC<OwnerSettingsViewProps> = ({
                 />
               </div>
 
-              {/* WhatsApp Number (used for customer direct WhatsApp page) */}
+              {/* WhatsApp Number */}
               <div>
                 <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5 flex items-center">
                   <MessageSquare className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 mr-1" />
-                  <span>WhatsApp Phone Number (For Direct Document Sending)</span>
+                  <span>WhatsApp Number</span>
                 </label>
                 <input
                   id="settings-whatsapp"
                   type="text"
-                  placeholder="+91 98765 43210 (include country code)"
+                  placeholder="+91 98765 43210"
                   value={formData.whatsappNumber || ''}
                   onChange={(e) => setFormData({ ...formData, whatsappNumber: e.target.value })}
                   className="w-full bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3.5 py-2.5 text-sm text-slate-900 dark:text-slate-100 font-mono font-semibold focus:outline-none focus:border-indigo-600 dark:focus:border-yellow-400"
                 />
-                <p className="text-[11px] text-slate-400 dark:text-slate-500 mt-1">
-                  Customers click to automatically open WhatsApp chat and send documents to this number.
-                </p>
               </div>
 
-              {/* Shop Email Address (used for customer direct email page) */}
+              {/* Shop Email Address */}
               <div>
                 <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5 flex items-center">
                   <Mail className="w-3.5 h-3.5 text-indigo-600 dark:text-yellow-400 mr-1" />
-                  <span>Shop Email Address (For Direct Document Sending)</span>
+                  <span>Shop Email Address</span>
                 </label>
                 <input
                   id="settings-email"
@@ -390,9 +504,6 @@ export const OwnerSettingsView: React.FC<OwnerSettingsViewProps> = ({
                   onChange={(e) => setFormData({ ...formData, contactEmail: e.target.value })}
                   className="w-full bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3.5 py-2.5 text-sm text-slate-900 dark:text-slate-100 font-mono font-semibold focus:outline-none focus:border-indigo-600 dark:focus:border-yellow-400"
                 />
-                <p className="text-[11px] text-slate-400 dark:text-slate-500 mt-1">
-                  Customers click to launch their email app pre-addressed with this recipient.
-                </p>
               </div>
 
               <div>
@@ -429,11 +540,8 @@ export const OwnerSettingsView: React.FC<OwnerSettingsViewProps> = ({
               <div>
                 <h3 className="text-xs font-extrabold text-indigo-700 dark:text-yellow-400 uppercase tracking-wider flex items-center">
                   <CreditCard className="w-4 h-4 mr-1 text-indigo-600 dark:text-yellow-400" />
-                  Online Payments &amp; GPay / UPI Configuration
+                  Online Payments &amp; GPay / UPI
                 </h3>
-                <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-                  Configure your shop's UPI ID, Google Pay direct links, and toggle online payments on or off.
-                </p>
               </div>
 
               {/* Master Online Payments Toggle */}
@@ -495,21 +603,18 @@ export const OwnerSettingsView: React.FC<OwnerSettingsViewProps> = ({
                     <input
                       id="settings-upi-id"
                       type="text"
-                      placeholder="e.g. 9876543210@paytm or shop@okhdfcbank"
+                      placeholder="e.g. 9876543210@paytm"
                       value={formData.upiId || ''}
                       onChange={(e) => setFormData({ ...formData, upiId: e.target.value.trim() })}
                       className="w-full bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3.5 py-2.5 text-sm font-mono font-bold text-slate-900 dark:text-slate-100 focus:outline-none focus:border-indigo-600 dark:focus:border-yellow-400"
                     />
-                    <p className="text-[11px] text-slate-400 dark:text-slate-500 mt-1">
-                      Customer payments from GPay, PhonePe, and Paytm deposit directly to this UPI ID.
-                    </p>
                   </div>
 
                   {/* Payee / Merchant Name */}
                   <div>
                     <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5 flex items-center">
                       <Store className="w-3.5 h-3.5 text-indigo-600 dark:text-yellow-400 mr-1" />
-                      <span>Payee / Merchant Display Name</span>
+                      <span>Payee Display Name</span>
                     </label>
                     <input
                       id="settings-upi-payee"
@@ -519,16 +624,13 @@ export const OwnerSettingsView: React.FC<OwnerSettingsViewProps> = ({
                       onChange={(e) => setFormData({ ...formData, upiPayeeName: e.target.value })}
                       className="w-full bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3.5 py-2.5 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:border-indigo-600 dark:focus:border-yellow-400"
                     />
-                    <p className="text-[11px] text-slate-400 dark:text-slate-500 mt-1">
-                      Merchant name displayed to customer on their Google Pay payment screen.
-                    </p>
                   </div>
 
-                  {/* UPI Account Classification: Personal / FamPay vs Business */}
+                  {/* UPI Account Classification */}
                   <div className="sm:col-span-2">
                     <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5 flex items-center">
-                      <Smartphone className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 mr-1" />
-                      <span>UPI Account Type (Personal / FamPay vs Business Merchant)</span>
+                      <Smartphone className="w-3.5 h-3.5 text-indigo-600 dark:text-yellow-400 mr-1" />
+                      <span>UPI Account Type</span>
                     </label>
                     <select
                       id="settings-upi-account-type"
@@ -536,36 +638,20 @@ export const OwnerSettingsView: React.FC<OwnerSettingsViewProps> = ({
                       onChange={(e) => setFormData({ ...formData, upiAccountType: e.target.value as 'personal' | 'merchant' })}
                       className="w-full bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3.5 py-2.5 text-sm text-slate-900 dark:text-slate-100 font-bold focus:outline-none focus:border-indigo-600 dark:focus:border-yellow-400 cursor-pointer"
                     >
-                      <option value="personal">Personal UPI / FamPay / Student Wallet (P2P - Avoids ₹1 GPay Limits)</option>
-                      <option value="merchant">Business Current Account (Merchant P2M QR)</option>
+                      <option value="personal">Personal UPI (P2P QR / All Payment Apps)</option>
+                      <option value="merchant">Business Merchant Account (P2M Current Account QR)</option>
                     </select>
-
-                    <div className="mt-2 p-3 rounded-xl bg-amber-50/80 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 text-[11px] text-amber-900 dark:text-amber-200 space-y-1">
-                      <p className="font-bold flex items-center gap-1 text-amber-950 dark:text-amber-100">
-                        <span>💡</span>
-                        <span>Why did GPay show &quot;Limit exceeded&quot; when testing ₹1 to a FamPay UPI ID?</span>
-                      </p>
-                      <p className="leading-relaxed text-amber-900/90 dark:text-amber-200/90">
-                        FamPay accounts are RBI-registered Personal Wallets (P2P). When Google Pay scans an invoice QR with order parameters for small amounts (like ₹1), GPay misclassifies it as an unverified merchant and displays a misleading bank limit error.
-                      </p>
-                      <p className="leading-relaxed font-semibold text-amber-950 dark:text-amber-100">
-                        ✓ Solution Active: Our system automatically generates clean P2P intent and provides direct &quot;Pay UPI ID&quot; buttons for GPay, PhonePe, and Paytm so customers and testers can pay any amount without limits.
-                      </p>
-                    </div>
                   </div>
                 </div>
 
-                {/* Live Test Preview & Simulator for Owner */}
+                {/* Live Payment Preview for Owner */}
                 <div className="p-4 sm:p-5 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-2xl space-y-3">
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                     <div>
                       <span className="text-xs font-extrabold text-slate-900 dark:text-slate-100 flex items-center">
                         <Sparkles className="w-3.5 h-3.5 text-emerald-600 dark:text-yellow-400 mr-1.5" />
-                        Live Customer Preview (Sample ₹10.00 Print Job for Customer A)
+                        Live Customer Payment Preview
                       </span>
-                      <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                        Test how the barcode and GPay link look to customers who order a ₹10 print job.
-                      </p>
                     </div>
 
                     <div className="flex items-center space-x-2">
@@ -627,11 +713,8 @@ export const OwnerSettingsView: React.FC<OwnerSettingsViewProps> = ({
                       </div>
                       <div className="flex items-center space-x-2">
                         <span className="font-bold text-slate-700 dark:text-slate-300">Test Preset Amount:</span>
-                        <span className="text-emerald-700 dark:text-emerald-400 font-black">₹10.00 (Auto-calculated per job)</span>
+                        <span className="text-emerald-700 dark:text-emerald-400 font-black">₹10.00</span>
                       </div>
-                      <p className="text-[11px] text-slate-400 dark:text-slate-500 pt-0.5">
-                        You can scan this QR with your own smartphone now to test that it resolves properly to your account.
-                      </p>
                     </div>
                   </div>
                 </div>
@@ -639,17 +722,192 @@ export const OwnerSettingsView: React.FC<OwnerSettingsViewProps> = ({
             )}
           </div>
 
-          {/* Section 4: Owner Security PIN */}
+          {/* Section 4: Printing Devices & Counter Station */}
+          <div
+            id="printers-section"
+            className="bg-slate-50 dark:bg-slate-800 p-5 sm:p-7 rounded-2xl border border-slate-200 dark:border-slate-800 space-y-5"
+          >
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-200 dark:border-slate-700">
+              <div>
+                <h3 className="text-xs font-extrabold text-indigo-700 dark:text-yellow-400 uppercase tracking-wider flex items-center">
+                  <Printer className="w-4 h-4 mr-1.5 text-indigo-600 dark:text-yellow-400" />
+                  Printing Devices &amp; Counter Station
+                </h3>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={handleRefreshPrinters}
+                  disabled={isRefreshingPrinters}
+                  className="inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200 cursor-pointer"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${isRefreshingPrinters ? 'animate-spin' : ''}`} />
+                  <span>Sync Status</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleAddPrinter}
+                  className="inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold shadow-xs cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Add Printer</span>
+                </button>
+              </div>
+            </div>
+
+            {/* Configured Shop Printers List */}
+            <div className="space-y-3">
+              {printersList.map((printer, idx) => {
+                const isDefault = defaultPrinterId === printer.id;
+                return (
+                  <div
+                    key={printer.id}
+                    className={`p-4 rounded-2xl bg-white dark:bg-slate-900 border transition-colors ${
+                      isDefault
+                        ? 'border-indigo-400 dark:border-yellow-500/70 shadow-2xs'
+                        : 'border-slate-200 dark:border-slate-700'
+                    }`}
+                  >
+                    <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-end">
+                      <div className="sm:col-span-4">
+                        <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-400 mb-1">
+                          Display Name #{idx + 1}
+                        </label>
+                        <input
+                          type="text"
+                          value={printer.name}
+                          onChange={(e) => handleUpdatePrinterField(printer.id, 'name', e.target.value)}
+                          placeholder="e.g. Canon Laser B&W"
+                          className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-bold text-slate-900 dark:text-slate-100 focus:outline-none focus:border-indigo-600 dark:focus:border-yellow-400"
+                          required
+                        />
+                      </div>
+
+                      <div className="sm:col-span-4">
+                        <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-400 mb-1">
+                          PC / Windows Printer Name
+                        </label>
+                        <input
+                          type="text"
+                          value={printer.systemPrinterName}
+                          onChange={(e) =>
+                            handleUpdatePrinterField(printer.id, 'systemPrinterName', e.target.value)
+                          }
+                          placeholder="Exact name in Windows Printers"
+                          className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-mono font-semibold text-slate-900 dark:text-slate-100 focus:outline-none focus:border-indigo-600 dark:focus:border-yellow-400"
+                          required
+                        />
+                      </div>
+
+                      <div className="sm:col-span-2">
+                        <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-400 mb-1">
+                          Machine Type
+                        </label>
+                        <select
+                          value={printer.type}
+                          onChange={(e) =>
+                            handleUpdatePrinterField(printer.id, 'type', e.target.value as PrinterDeviceType)
+                          }
+                          className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-2.5 py-2 text-xs font-bold text-slate-900 dark:text-slate-100 focus:outline-none focus:border-indigo-600 dark:focus:border-yellow-400 cursor-pointer"
+                        >
+                          {Object.entries(PRINTER_TYPE_LABELS).map(([k, label]) => (
+                            <option key={k} value={k}>
+                              {label}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div className="sm:col-span-2 flex items-center justify-end space-x-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setDefaultPrinterId(printer.id)}
+                          className={`px-2.5 py-2 rounded-xl text-[11px] font-bold border flex items-center space-x-1 cursor-pointer transition-colors ${
+                            isDefault
+                              ? 'bg-indigo-600 dark:bg-yellow-400 text-white dark:text-slate-950 border-indigo-600 dark:border-yellow-400'
+                              : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-slate-200'
+                          }`}
+                          title="Set as default counter printer"
+                        >
+                          <Star className="w-3.5 h-3.5" />
+                          <span>{isDefault ? 'Default' : 'Set Default'}</span>
+                        </button>
+
+                        {printersList.length > 1 && (
+                          <button
+                            type="button"
+                            onClick={() => handleRemovePrinter(printer.id)}
+                            className="p-2 rounded-xl text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/50 border border-transparent hover:border-rose-200 cursor-pointer"
+                            title="Remove printer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Counter PC Print Station Connector */}
+            <div className="p-4 sm:p-5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl flex flex-col md:flex-row md:items-center justify-between gap-4">
+              <div className="space-y-1">
+                <div className="flex items-center space-x-2">
+                  <Monitor className="w-4 h-4 text-indigo-600 dark:text-yellow-400" />
+                  <span className="text-xs font-extrabold text-slate-900 dark:text-slate-100">
+                    Counter PC Print Station Connector
+                  </span>
+                  <span
+                    className={`text-[10px] font-extrabold px-2 py-0.5 rounded-full ${
+                      shopSettings?.printStationStatus?.connected
+                        ? 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300'
+                        : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400'
+                    }`}
+                  >
+                    {shopSettings?.printStationStatus?.connected
+                      ? `Online • ${shopSettings.printStationStatus.pcName || 'Connected'}`
+                      : 'Not Connected'}
+                  </span>
+                </div>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Run on your counter PC to link local printers.
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <a
+                  href={`/api/print-agent/bat?shop=${encodeURIComponent(shopSettings?.shopSlug || '')}`}
+                  download
+                  className="inline-flex items-center space-x-1.5 px-3.5 py-2 rounded-xl bg-slate-900 dark:bg-slate-800 hover:bg-slate-800 dark:hover:bg-slate-700 text-white text-xs font-bold shadow-xs"
+                >
+                  <Download className="w-3.5 h-3.5 text-indigo-300 dark:text-yellow-400" />
+                  <span>Windows Launcher (.bat)</span>
+                </a>
+                <a
+                  href="/api/print-agent/script"
+                  download="print-station.mjs"
+                  className="inline-flex items-center space-x-1.5 px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-bold"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>Station Script (.mjs)</span>
+                </a>
+              </div>
+            </div>
+          </div>
+
+          {/* Section 5: Owner Security PIN */}
           <div className="bg-slate-50 dark:bg-slate-800 p-5 sm:p-7 rounded-2xl border border-slate-200 dark:border-slate-800 space-y-4">
             <h3 className="text-xs font-extrabold text-indigo-700 dark:text-yellow-400 uppercase tracking-wider flex items-center">
               <ShieldCheck className="w-4 h-4 mr-1 text-indigo-600 dark:text-yellow-400" />
-              Owner Authentication & Desk PIN
+              Owner Authentication &amp; Desk PIN
             </h3>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
                 <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5">
-                  Current Owner PIN <span className="text-slate-400 dark:text-slate-500 font-normal">(Required to authorize changes)</span>
+                  Current Owner PIN <span className="text-slate-400 dark:text-slate-500 font-normal">(Required to save)</span>
                 </label>
                 <input
                   id="settings-current-pin"
@@ -678,9 +936,6 @@ export const OwnerSettingsView: React.FC<OwnerSettingsViewProps> = ({
                 />
               </div>
             </div>
-            <p className="text-[11px] text-slate-500 dark:text-slate-400 font-medium">
-              Only authorized staff possessing this PIN can unlock your counter queue, cash ledger, and pricing settings.
-            </p>
           </div>
 
           {/* Section 4: Customer Wall Poster & QR Code */}
@@ -689,11 +944,8 @@ export const OwnerSettingsView: React.FC<OwnerSettingsViewProps> = ({
               <div>
                 <h3 className="text-xs font-extrabold text-indigo-700 dark:text-yellow-400 uppercase tracking-wider flex items-center">
                   <QrCode className="w-4 h-4 mr-1 text-indigo-600 dark:text-yellow-400" />
-                  Printable Customer Wall Poster &amp; QR
+                  Store QR &amp; Standee Poster
                 </h3>
-                <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-                  Generate a high-resolution A4 poster with your shop name, printing rates, 4-step instructions, and QR code to print and stick on your wall.
-                </p>
               </div>
 
               <button
@@ -704,30 +956,6 @@ export const OwnerSettingsView: React.FC<OwnerSettingsViewProps> = ({
                 <QrCode className="w-4 h-4 text-indigo-300 dark:text-yellow-400" />
                 <span>Preview &amp; Download Poster</span>
               </button>
-            </div>
-          </div>
-
-          {/* Section 5: Real-World Database Backup */}
-          <div className="bg-slate-50 dark:bg-slate-800 p-5 sm:p-7 rounded-2xl border border-slate-200 dark:border-slate-800 space-y-3">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div>
-                <h3 className="text-xs font-extrabold text-indigo-700 dark:text-yellow-400 uppercase tracking-wider flex items-center">
-                  <Database className="w-4 h-4 mr-1 text-indigo-600 dark:text-yellow-400" />
-                  Real-World SQLite Database Schema
-                </h3>
-                <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-                  All customer print orders, uploaded file metadata, and accounting records are persisted in a relational SQLite database.
-                </p>
-              </div>
-
-              <a
-                href="/api/database/backup"
-                download="printshop-database.sqlite"
-                className="inline-flex items-center justify-center space-x-2 px-4 py-2.5 rounded-xl bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 font-bold text-xs border border-slate-200 dark:border-slate-700 shadow-xs transition-all w-full sm:w-auto shrink-0 cursor-pointer"
-              >
-                <Download className="w-4 h-4 text-indigo-600 dark:text-yellow-400" />
-                <span>Download Database (.sqlite)</span>
-              </a>
             </div>
           </div>
 
@@ -742,7 +970,7 @@ export const OwnerSettingsView: React.FC<OwnerSettingsViewProps> = ({
               {isSaving ? (
                 <>
                   <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
-                  <span>Saving to SQLite...</span>
+                  <span>Saving settings...</span>
                 </>
               ) : (
                 <>

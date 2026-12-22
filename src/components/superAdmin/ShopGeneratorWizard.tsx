@@ -206,11 +206,8 @@ export const ShopGeneratorWizard: React.FC<ShopGeneratorWizardProps> = ({
           </div>
           <div>
             <h3 className="text-base sm:text-lg font-black tracking-tight">
-              Provision New Printing Shop System
+              Create New Store
             </h3>
-            <p className="text-xs text-slate-300 font-medium">
-              Set up basic shop data, custom pricing, online UPI QR, and generate instant links
-            </p>
           </div>
         </div>
 
@@ -459,7 +456,7 @@ export const ShopGeneratorWizard: React.FC<ShopGeneratorWizardProps> = ({
                   Assigned 4–6 Digit Operator PIN *
                 </label>
                 <p className="text-[11px] text-slate-500 dark:text-slate-400 font-medium">
-                  The shopkeeper can <strong className="text-slate-800 dark:text-slate-200">ONLY</strong> log in using this specific PIN.
+                  Required to log into this store console.
                 </p>
               </div>
 
@@ -534,9 +531,6 @@ export const ShopGeneratorWizard: React.FC<ShopGeneratorWizardProps> = ({
                     onChange={(e) => setUpiId(e.target.value)}
                     className="w-full px-3.5 py-2 text-xs border border-slate-200 dark:border-slate-700 rounded-xl bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 font-mono outline-none focus:ring-2 focus:ring-indigo-500 placeholder:text-slate-400"
                   />
-                  <p className="text-[10px] text-slate-400 dark:text-slate-500 mt-1">
-                    Direct payment goes directly to the shopkeeper's bank account with zero platform commission!
-                  </p>
                 </div>
                 <div>
                   <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
@@ -596,7 +590,7 @@ export const ShopGeneratorWizard: React.FC<ShopGeneratorWizardProps> = ({
                 </span>
               </div>
               <p className="text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed mb-3 font-medium">
-                Active for 7 days. When the trial ends, shop owner login will automatically pause and display contact admin prompt. Super Admin tracks remaining days.
+                Active for 7 days. Automatically pauses on expiry.
               </p>
 
               {isTrial && (

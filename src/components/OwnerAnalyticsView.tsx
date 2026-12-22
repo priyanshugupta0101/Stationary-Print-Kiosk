@@ -352,7 +352,7 @@ export const OwnerAnalyticsView: React.FC<OwnerAnalyticsViewProps> = ({ shopSett
   }, [data?.recentPayments, paymentFilter, ledgerSearch]);
 
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pb-16 space-y-6">
+    <div className="pb-12 space-y-6">
       {/* Top Banner */}
       <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-5 sm:p-7 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-4 transition-colors">
         <div>
@@ -363,9 +363,6 @@ export const OwnerAnalyticsView: React.FC<OwnerAnalyticsViewProps> = ({ shopSett
           <h2 className="text-xl sm:text-2xl font-extrabold text-slate-900 dark:text-slate-100 tracking-tight">
             Financial Insights &amp; Revenue Ledger
           </h2>
-          <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-1">
-            Real-time daily income reports, UPI vs Cash collection audits, and physical sheet usage calculated from Cloud Firestore
-          </p>
         </div>
 
         <button
@@ -458,9 +455,6 @@ export const OwnerAnalyticsView: React.FC<OwnerAnalyticsViewProps> = ({ shopSett
               <h3 className="text-base sm:text-lg font-extrabold text-slate-900 dark:text-slate-100">
                 Daily Income Performance (Past 7 Days)
               </h3>
-              <p className="text-xs text-slate-400 dark:text-slate-500 mt-0.5">
-                Daily collection receipts aggregated from completed print desk orders
-              </p>
             </div>
             <div className="flex items-center space-x-2 text-xs font-bold text-slate-500 dark:text-slate-400">
               <span className="inline-block w-2.5 h-2.5 rounded-full bg-indigo-600 dark:bg-yellow-400" />
@@ -641,9 +635,6 @@ export const OwnerAnalyticsView: React.FC<OwnerAnalyticsViewProps> = ({ shopSett
             <h3 className="text-lg font-black text-slate-900 dark:text-slate-100 tracking-tight mt-1">
               Customer Payment Receipts &amp; Counter Ledger
             </h3>
-            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-              Every completed order and payment collection with OTP, customer, payment method, and exact timestamp
-            </p>
           </div>
 
           {/* Search & Filter Controls */}
@@ -703,9 +694,6 @@ export const OwnerAnalyticsView: React.FC<OwnerAnalyticsViewProps> = ({ shopSett
             <Clock className="w-8 h-8 mx-auto text-slate-400 mb-2" />
             <p className="text-sm font-bold text-slate-700 dark:text-slate-300">
               No transactions found
-            </p>
-            <p className="text-xs text-slate-400 mt-1">
-              Fulfill customer print jobs at the Counter Desk to record live receipts in this accounting ledger.
             </p>
           </div>
         ) : (

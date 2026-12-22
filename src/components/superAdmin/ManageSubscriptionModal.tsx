@@ -188,8 +188,8 @@ export const ManageSubscriptionModal: React.FC<ManageSubscriptionModalProps> = (
               <CreditCard className="w-5 h-5" />
             </div>
             <div>
-              <span className="text-[11px] font-extrabold uppercase tracking-widest text-amber-300 block">
-                Super Admin Subscription Management
+              <span className="text-[11px] font-bold uppercase tracking-widest text-amber-300 block">
+                Subscription &amp; Plan Manager
               </span>
               <h3 className="text-lg sm:text-xl font-black text-white tracking-tight flex items-center gap-2">
                 <span>{shop.name}</span>
@@ -311,7 +311,7 @@ export const ManageSubscriptionModal: React.FC<ManageSubscriptionModalProps> = (
                     )}
                   </div>
                   <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-tight">
-                    Quick 4-day trial. When 4 days end, screen prompts owner to contact admin.
+                    Active for 4 days; pauses automatically at expiry.
                   </p>
                   <span className="inline-block mt-2 text-[10px] font-extrabold px-2 py-0.5 rounded-md bg-indigo-100 dark:bg-indigo-900/60 text-indigo-800 dark:text-yellow-300">
                     4 Days Active
@@ -337,7 +337,7 @@ export const ManageSubscriptionModal: React.FC<ManageSubscriptionModalProps> = (
                     )}
                   </div>
                   <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-tight">
-                    Standard 1-week full trial. Auto-pauses at day 7 with helpline prompt.
+                    Active for 7 days; pauses automatically at expiry.
                   </p>
                   <span className="inline-block mt-2 text-[10px] font-extrabold px-2 py-0.5 rounded-md bg-indigo-100 dark:bg-indigo-900/60 text-indigo-800 dark:text-yellow-300">
                     7 Days Active

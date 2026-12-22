@@ -1,4 +1,4 @@
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import {
   UploadCloud,
   FileText,
@@ -29,16 +29,17 @@ import {
   Calculator,
   ChevronDown,
   ChevronUp,
+  Store,
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
-import { PrintJob, PrintSettings, ShopSettings, OrientationOption, ScaleOption } from '../types';
+import { PrintJob, PrintSettings, ShopSettings, ShopTenant, OrientationOption, ScaleOption } from '../types';
 import { soundEffects } from '../utils/soundEffects';
 import { detectPdfPageCount } from '../utils/pdfUtils';
 import { generateDocumentThumbnail } from '../utils/thumbnailGenerator';
 import { DocumentPrintPreview } from './DocumentPrintPreview';
 import { CustomerRecentJobs } from './CustomerRecentJobs';
 import { DocumentUploadSuccessAnimation } from './DocumentUploadSuccessAnimation';
-import { doc, setDoc } from 'firebase/firestore';
+import { collection, doc, getDocs, setDoc } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import { saveRecentCustomerJob } from '../utils/customerJobsStorage';
 
@@ -52,11 +53,23 @@ export interface UploadedDocItem {
   thumbnailAspectRatio?: number;
 }
 
+interface PublicStoreCard {
+  id: string;
+  slug: string;
+  name: string;
+  address?: string;
+  bwPricePerPage?: number;
+  colorPricePerPage?: number;
+  currency?: string;
+}
+
 interface CustomerUploadViewProps {
   shopSettings: ShopSettings | null;
   onJobCreated: (job: PrintJob) => void;
   onLookupCode?: (code: string) => void;
   onNavigateToDirectSend?: () => void;
+  activeShopSlug?: string;
+  onSelectShop?: (slug: string) => void;
 }
 
 export const CustomerUploadView: React.FC<CustomerUploadViewProps> = ({
@@ -64,6 +77,8 @@ export const CustomerUploadView: React.FC<CustomerUploadViewProps> = ({
   onJobCreated,
   onLookupCode,
   onNavigateToDirectSend,
+  activeShopSlug = '',
+  onSelectShop,
 }) => {
   const [uploadedDocs, setUploadedDocs] = useState<UploadedDocItem[]>([]);
   const [activePreviewDocId, setActivePreviewDocId] = useState<string>('');
@@ -85,14 +100,51 @@ export const CustomerUploadView: React.FC<CustomerUploadViewProps> = ({
   const [copiedPhone, setCopiedPhone] = useState(false);
   const [copiedEmail, setCopiedEmail] = useState(false);
   const [isOption2Expanded, setIsOption2Expanded] = useState(false);
-
-  // Document upload celebration states
-  const [showUploadSuccessModal, setShowUploadSuccessModal] = useState(false);
-  const [lastUploadedCount, setLastUploadedCount] = useState(0);
-  const [lastUploadedNames, setLastUploadedNames] = useState<string[]>([]);
   const [isSubmissionSuccess, setIsSubmissionSuccess] = useState(false);
+  const [availableStores, setAvailableStores] = useState<PublicStoreCard[]>([]);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (activeShopSlug || shopSettings?.shopSlug) return;
+    let mounted = true;
+    const loadStores = async () => {
+      try {
+        const res = await fetch('/api/shops/public');
+        if (res.ok) {
+          const data = await res.json();
+          if (mounted && data?.success && Array.isArray(data.shops)) {
+            setAvailableStores(data.shops);
+            return;
+          }
+        }
+      } catch {}
+      try {
+        const snap = await getDocs(collection(db, 'shops'));
+        const list: PublicStoreCard[] = [];
+        snap.forEach((docSnap) => {
+          const s = docSnap.data() as ShopTenant;
+          if (s && s.status !== 'suspended' && !s.isTrialExpired) {
+            list.push({
+              id: s.id,
+              slug: s.slug,
+              name: s.settings?.shopName || s.name,
+              address: s.settings?.shopAddress || s.address,
+              bwPricePerPage: s.settings?.bwPricePerPage ?? 2,
+              colorPricePerPage: s.settings?.colorPricePerPage ?? 10,
+              currency: s.settings?.currency || '₹',
+            });
+          }
+        });
+        list.sort((a, b) => a.name.localeCompare(b.name));
+        if (mounted) setAvailableStores(list);
+      } catch {}
+    };
+    loadStores();
+    return () => {
+      mounted = false;
+    };
+  }, [activeShopSlug, shopSettings?.shopSlug]);
 
   const toggleMute = () => {
     const next = soundEffects.toggleMute();
@@ -160,11 +212,6 @@ export const CustomerUploadView: React.FC<CustomerUploadViewProps> = ({
   // Add files and immediately begin background PDF page counting and thumbnail generation
   const processNewFiles = (files: File[]) => {
     if (!files.length) return;
-
-    // Trigger document upload success celebration
-    setLastUploadedCount(files.length);
-    setLastUploadedNames(files.map((f) => f.name));
-    setShowUploadSuccessModal(true);
 
     const newItems: UploadedDocItem[] = files.map((file) => {
       const isPdf = file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf');
@@ -410,10 +457,10 @@ export const CustomerUploadView: React.FC<CustomerUploadViewProps> = ({
         }
       }
 
-      // Check if the shop was explicitly suspended by Super Admin
+      // Check if the store was paused
       if (data && (data.isSuspended || data.shopStatus === 'suspended')) {
         setUploadError(
-          data.error || 'THE SUPER ADMIN HAS STOPPED YOUR SERVICE: Document uploads and printing are paused for this shop.'
+          data.error || 'Online print uploads are currently paused for this store.'
         );
         return;
       }
@@ -469,7 +516,7 @@ export const CustomerUploadView: React.FC<CustomerUploadViewProps> = ({
         {(shopSettings?.status === 'suspended' || shopSettings?.isSuspended) ? (
           <div className="flex items-center space-x-2 text-xs font-black uppercase text-rose-700 bg-rose-50 border border-rose-200 px-3 py-1 rounded-full">
             <span className="w-2 h-2 rounded-full bg-rose-600 animate-ping inline-block" />
-            <span>Service Paused by Super Admin</span>
+            <span>Store Paused</span>
           </div>
         ) : <div />}
 
@@ -498,10 +545,10 @@ export const CustomerUploadView: React.FC<CustomerUploadViewProps> = ({
           <AlertCircle className="w-5 h-5 text-rose-600 dark:text-rose-400 shrink-0 mt-0.5" />
           <div className="text-xs">
             <h3 className="font-extrabold uppercase text-rose-900 dark:text-rose-100 tracking-tight">
-              Notice: Online Print Intake Temporarily Stopped
+              Online Print Intake Paused
             </h3>
             <p className="mt-0.5 text-rose-800 dark:text-rose-300">
-              The Super Admin has currently stopped services for {shopSettings?.shopName || 'this counter'}. Orders and document uploads are paused.
+              Online uploads are temporarily paused for {shopSettings?.shopName || 'this store'}.
             </p>
           </div>
         </div>
@@ -525,12 +572,52 @@ export const CustomerUploadView: React.FC<CustomerUploadViewProps> = ({
               <span>Zero Waiting • Instant Document Printing</span>
             </div>
             <h1 className="text-2xl sm:text-4xl font-black text-slate-900 dark:text-slate-100 tracking-tight mb-2">
-              Print Documents at the Counter
+              {shopSettings?.shopSlug ? `Print at ${shopName}` : 'Print Documents at the Counter'}
             </h1>
-            <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
-              Upload your files below or send directly via WhatsApp/Email to receive your 4-digit pickup code.
+            <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300">
+              Upload files or send directly to receive your 4-digit code.
             </p>
           </motion.div>
+
+          {/* Store Picker on Main COPY Portal (when no store selected) */}
+          {!shopSettings?.shopSlug && onSelectShop && availableStores.length > 0 && (
+            <div className="max-w-3xl mx-auto w-full bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 shadow-2xs">
+              <div className="flex items-center justify-between mb-2.5">
+                <div className="flex items-center space-x-2">
+                  <Store className="w-4 h-4 text-indigo-600 dark:text-yellow-400" />
+                  <span className="text-xs font-extrabold text-slate-900 dark:text-slate-100 uppercase tracking-wide">
+                    Select a Print Store
+                  </span>
+                </div>
+                <span className="text-[11px] text-slate-500 dark:text-slate-400 font-medium">
+                  {availableStores.length} available
+                </span>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2">
+                {availableStores.map((st) => (
+                  <button
+                    key={st.id || st.slug}
+                    type="button"
+                    onClick={() => {
+                      soundEffects.playOptionTick();
+                      onSelectShop(st.slug);
+                    }}
+                    className="p-2.5 rounded-xl border border-slate-200 dark:border-slate-700 hover:border-indigo-500 dark:hover:border-yellow-400 bg-slate-50 dark:bg-slate-800/70 hover:bg-indigo-50/40 dark:hover:bg-slate-800 text-left transition-all cursor-pointer flex items-center justify-between gap-2"
+                  >
+                    <div className="min-w-0">
+                      <div className="text-xs font-bold text-slate-900 dark:text-slate-100 truncate">
+                        {st.name}
+                      </div>
+                      <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
+                        B&W {st.currency || '₹'}{st.bwPricePerPage ?? 2}/pg • Color {st.currency || '₹'}{st.colorPricePerPage ?? 10}/pg
+                      </div>
+                    </div>
+                    <ArrowRight className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
 
           {/* Main Upload Box & Minimized Option 2 Container */}
           <div className="max-w-3xl mx-auto w-full space-y-4">
@@ -587,20 +674,12 @@ export const CustomerUploadView: React.FC<CustomerUploadViewProps> = ({
                   <h3 className="text-base font-bold text-slate-900 dark:text-slate-100 mb-1">
                     Choose files or drag &amp; drop
                   </h3>
-                  <p className="text-xs text-slate-500 dark:text-slate-400 mb-4">
-                    Browse from mobile storage, photos, or computer
-                  </p>
 
-                  <div className="inline-flex items-center space-x-2 px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 dark:bg-yellow-400 dark:hover:bg-yellow-300 dark:text-slate-950 text-white text-xs font-black shadow-xs transition-colors">
+                  <div className="mt-3 inline-flex items-center space-x-2 px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 dark:bg-yellow-400 dark:hover:bg-yellow-300 dark:text-slate-950 text-white text-xs font-black shadow-xs transition-colors">
                     <UploadCloud className="w-4 h-4" />
                     <span>Select Documents to Print</span>
                   </div>
                 </div>
-              </div>
-
-              <div className="mt-5 pt-3 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400">
-                <span>Select specifications on next step</span>
-                <span className="font-semibold text-indigo-600 dark:text-yellow-400">Orientation, Scale &amp; Copies options available</span>
               </div>
             </motion.div>
 
@@ -625,13 +704,7 @@ export const CustomerUploadView: React.FC<CustomerUploadViewProps> = ({
                       <span className="text-xs font-bold text-slate-800 dark:text-slate-200 truncate">
                         Send via WhatsApp or Email
                       </span>
-                      <span className="hidden xs:inline-flex items-center px-1.5 py-0.5 rounded-full text-[9px] font-bold bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-800">
-                        Direct to Counter
-                      </span>
                     </div>
-                    <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate hidden sm:block">
-                      Direct operator dispatch if preferred over web upload
-                    </p>
                   </div>
                 </div>
 
@@ -740,7 +813,7 @@ export const CustomerUploadView: React.FC<CustomerUploadViewProps> = ({
               className="inline-flex items-center space-x-2 px-3.5 py-2 rounded-xl bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-800 text-xs font-bold text-slate-700 dark:text-slate-200 shadow-2xs transition-colors cursor-pointer"
             >
               <ArrowLeft className="w-4 h-4 text-slate-500 dark:text-slate-400" />
-              <span>Back to Home / Change Documents</span>
+              <span>Change Documents</span>
             </button>
 
             <span className="text-xs font-bold px-3 py-1.5 rounded-xl bg-indigo-50 dark:bg-slate-800 text-indigo-700 dark:text-yellow-400 border border-indigo-100 dark:border-slate-700 flex items-center space-x-1.5">
@@ -748,6 +821,22 @@ export const CustomerUploadView: React.FC<CustomerUploadViewProps> = ({
               <span className="text-indigo-400 dark:text-slate-500">•</span>
               <span className="text-emerald-700 dark:text-emerald-400 font-extrabold">{totalPages} total pgs</span>
             </span>
+          </div>
+
+          {/* Centered Document Preview at Top First */}
+          <div className="max-w-2xl mx-auto w-full">
+            <DocumentPrintPreview
+              docs={uploadedDocs}
+              activeDocId={activePreviewDocId || uploadedDocs[0]?.id}
+              onSelectDoc={(id) => setActivePreviewDocId(id)}
+              orientation={orientation}
+              scale={scale}
+              colorMode={colorMode}
+              paperSize={paperSize}
+              duplex={duplex}
+              binding={binding}
+              copies={copies}
+            />
           </div>
 
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8 items-start">
@@ -760,14 +849,9 @@ export const CustomerUploadView: React.FC<CustomerUploadViewProps> = ({
                     <div className="w-7 h-7 rounded-xl bg-indigo-50 dark:bg-slate-800 text-indigo-600 dark:text-yellow-400 flex items-center justify-center font-bold text-xs">
                       1
                     </div>
-                    <div>
-                      <h2 className="text-sm sm:base font-bold text-slate-900 dark:text-slate-100">
-                        Uploaded Documents
-                      </h2>
-                      <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                        Multi-page PDFs automatically extract exact page counts
-                      </p>
-                    </div>
+                    <h2 className="text-sm sm:text-base font-bold text-slate-900 dark:text-slate-100">
+                      Documents
+                    </h2>
                   </div>
 
                   <button
@@ -776,7 +860,7 @@ export const CustomerUploadView: React.FC<CustomerUploadViewProps> = ({
                     className="inline-flex items-center space-x-1 text-xs font-bold text-indigo-600 dark:text-yellow-400 hover:text-indigo-800 dark:hover:text-yellow-300 cursor-pointer bg-indigo-50/70 dark:bg-slate-800/80 px-3 py-1.5 rounded-xl border border-indigo-100 dark:border-slate-700 transition-colors"
                   >
                     <Plus className="w-3.5 h-3.5" />
-                    <span>Add Another Document</span>
+                    <span>Add Document</span>
                   </button>
                   <input
                     type="file"
@@ -787,34 +871,6 @@ export const CustomerUploadView: React.FC<CustomerUploadViewProps> = ({
                     accept=".pdf,.doc,.docx,.ppt,.pptx,.jpg,.jpeg,.png,.txt"
                   />
                 </div>
-
-                {/* Uploaded Documents Success Banner */}
-                <motion.div
-                  initial={{ opacity: 0, y: -6 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  className="mb-3.5 p-3 rounded-2xl bg-emerald-50/90 dark:bg-yellow-950/40 border border-emerald-200/90 dark:border-yellow-500/40 flex items-center justify-between gap-2.5 text-xs shadow-2xs"
-                >
-                  <div className="flex items-center space-x-2.5 min-w-0">
-                    <div className="w-6 h-6 rounded-xl bg-emerald-600 dark:bg-yellow-400 text-white dark:text-slate-950 flex items-center justify-center shrink-0 shadow-xs font-black">
-                      <Check className="w-3.5 h-3.5 stroke-[3]" />
-                    </div>
-                    <div className="min-w-0">
-                      <span className="font-extrabold text-emerald-950 dark:text-yellow-200 block truncate">
-                        Documents Uploaded Successfully
-                      </span>
-                      <span className="text-[10px] text-emerald-800/90 dark:text-yellow-400 font-medium block truncate">
-                        {uploadedDocs.length} {uploadedDocs.length === 1 ? 'file' : 'files'} attached • {totalPages} {totalPages === 1 ? 'page' : 'pages'} ready for printing
-                      </span>
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setShowUploadSuccessModal(true)}
-                    className="px-2.5 py-1 rounded-xl bg-white dark:bg-slate-800 text-emerald-800 dark:text-yellow-300 hover:bg-emerald-100 dark:hover:bg-slate-700 text-[11px] font-bold border border-emerald-200 dark:border-slate-700 transition-all shrink-0 cursor-pointer shadow-2xs"
-                  >
-                    View Status
-                  </button>
-                </motion.div>
 
                 {/* Staged File Items */}
                 <div className="max-h-64 overflow-y-auto space-y-2 pr-1">
@@ -950,14 +1006,9 @@ export const CustomerUploadView: React.FC<CustomerUploadViewProps> = ({
                   <div className="w-7 h-7 rounded-xl bg-indigo-50 dark:bg-slate-800 text-indigo-600 dark:text-yellow-400 flex items-center justify-center font-bold text-xs">
                     2
                   </div>
-                  <div>
-                    <h2 className="text-sm sm:text-base font-bold text-slate-900 dark:text-slate-100">
-                      Print Specifications
-                    </h2>
-                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                      Configure orientation, scale, color, paper size, and duplex
-                    </p>
-                  </div>
+                  <h2 className="text-sm sm:text-base font-bold text-slate-900 dark:text-slate-100">
+                    Print Settings
+                  </h2>
                 </div>
 
                 {/* SPEC 1: ORIENTATION (Vertical / Portrait vs Horizontal / Landscape) */}
@@ -975,25 +1026,20 @@ export const CustomerUploadView: React.FC<CustomerUploadViewProps> = ({
                         soundEffects.playOptionTick();
                         setOrientation('portrait');
                       }}
-                      className={`p-3 rounded-2xl border text-left flex items-start space-x-3 transition-all cursor-pointer ${
+                      className={`p-3 rounded-2xl border text-left flex items-center space-x-3 transition-all cursor-pointer ${
                         orientation === 'portrait'
                           ? 'border-indigo-600 dark:border-yellow-400 bg-indigo-50/40 dark:bg-yellow-950/30 ring-2 ring-indigo-600/30 dark:ring-yellow-400/40 shadow-2xs'
                           : 'border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700 bg-white dark:bg-slate-850/50'
                       }`}
                     >
-                      <div className="w-7 h-9 rounded-md bg-indigo-100 dark:bg-slate-800 border border-indigo-300 dark:border-slate-700 text-indigo-700 dark:text-yellow-400 flex items-center justify-center shrink-0 mt-0.5">
+                      <div className="w-7 h-9 rounded-md bg-indigo-100 dark:bg-slate-800 border border-indigo-300 dark:border-slate-700 text-indigo-700 dark:text-yellow-400 flex items-center justify-center shrink-0">
                         <div className="w-3.5 h-6 border-2 border-indigo-700 dark:border-yellow-400 rounded-xs flex items-center justify-center">
                           <span className="text-[8px] font-black leading-none">V</span>
                         </div>
                       </div>
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center space-x-1.5">
-                          <span className="text-xs font-bold text-slate-900 dark:text-slate-100">Vertical (Portrait)</span>
-                          {orientation === 'portrait' && <Check className="w-3.5 h-3.5 text-indigo-600 dark:text-yellow-400" />}
-                        </div>
-                        <span className="text-[11px] text-slate-500 dark:text-slate-400 block leading-tight mt-0.5">
-                          Standard upright layout for letters, reports &amp; resumes
-                        </span>
+                      <div className="flex items-center space-x-1.5 min-w-0">
+                        <span className="text-xs font-bold text-slate-900 dark:text-slate-100">Vertical</span>
+                        {orientation === 'portrait' && <Check className="w-3.5 h-3.5 text-indigo-600 dark:text-yellow-400" />}
                       </div>
                     </motion.button>
 
@@ -1006,25 +1052,20 @@ export const CustomerUploadView: React.FC<CustomerUploadViewProps> = ({
                         soundEffects.playOptionTick();
                         setOrientation('landscape');
                       }}
-                      className={`p-3 rounded-2xl border text-left flex items-start space-x-3 transition-all cursor-pointer ${
+                      className={`p-3 rounded-2xl border text-left flex items-center space-x-3 transition-all cursor-pointer ${
                         orientation === 'landscape'
                           ? 'border-indigo-600 dark:border-yellow-400 bg-indigo-50/40 dark:bg-yellow-950/30 ring-2 ring-indigo-600/30 dark:ring-yellow-400/40 shadow-2xs'
                           : 'border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700 bg-white dark:bg-slate-850/50'
                       }`}
                     >
-                      <div className="w-9 h-7 rounded-md bg-indigo-100 dark:bg-slate-800 border border-indigo-300 dark:border-slate-700 text-indigo-700 dark:text-yellow-400 flex items-center justify-center shrink-0 mt-1.5">
+                      <div className="w-9 h-7 rounded-md bg-indigo-100 dark:bg-slate-800 border border-indigo-300 dark:border-slate-700 text-indigo-700 dark:text-yellow-400 flex items-center justify-center shrink-0">
                         <div className="w-6 h-3.5 border-2 border-indigo-700 dark:border-yellow-400 rounded-xs flex items-center justify-center">
                           <span className="text-[8px] font-black leading-none">H</span>
                         </div>
                       </div>
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center space-x-1.5">
-                          <span className="text-xs font-bold text-slate-900 dark:text-slate-100">Horizontal (Landscape)</span>
-                          {orientation === 'landscape' && <Check className="w-3.5 h-3.5 text-indigo-600 dark:text-yellow-400" />}
-                        </div>
-                        <span className="text-[11px] text-slate-500 dark:text-slate-400 block leading-tight mt-0.5">
-                          Wide layout for tables, charts, slides &amp; certificates
-                        </span>
+                      <div className="flex items-center space-x-1.5 min-w-0">
+                        <span className="text-xs font-bold text-slate-900 dark:text-slate-100">Horizontal</span>
+                        {orientation === 'landscape' && <Check className="w-3.5 h-3.5 text-indigo-600 dark:text-yellow-400" />}
                       </div>
                     </motion.button>
                   </div>
@@ -1045,23 +1086,18 @@ export const CustomerUploadView: React.FC<CustomerUploadViewProps> = ({
                         soundEffects.playOptionTick();
                         setScale('fit');
                       }}
-                      className={`p-3 rounded-2xl border text-left flex items-start space-x-3 transition-all cursor-pointer ${
+                      className={`p-3 rounded-2xl border text-left flex items-center space-x-3 transition-all cursor-pointer ${
                         scale === 'fit'
                           ? 'border-indigo-600 dark:border-yellow-400 bg-indigo-50/40 dark:bg-yellow-950/30 ring-2 ring-indigo-600/30 dark:ring-yellow-400/40 shadow-2xs'
                           : 'border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700 bg-white dark:bg-slate-850/50'
                       }`}
                     >
-                      <div className="w-7 h-7 rounded-xl bg-slate-100 dark:bg-slate-800 text-indigo-600 dark:text-yellow-400 flex items-center justify-center shrink-0 mt-0.5">
+                      <div className="w-7 h-7 rounded-xl bg-slate-100 dark:bg-slate-800 text-indigo-600 dark:text-yellow-400 flex items-center justify-center shrink-0">
                         <Minimize2 className="w-4 h-4" />
                       </div>
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center space-x-1.5">
-                          <span className="text-xs font-bold text-slate-900 dark:text-slate-100">Fit to Paper</span>
-                          {scale === 'fit' && <Check className="w-3.5 h-3.5 text-indigo-600 dark:text-yellow-400" />}
-                        </div>
-                        <span className="text-[11px] text-slate-500 dark:text-slate-400 block leading-tight mt-0.5">
-                          Shrink / expand to printable paper margins cleanly
-                        </span>
+                      <div className="flex items-center space-x-1.5 min-w-0">
+                        <span className="text-xs font-bold text-slate-900 dark:text-slate-100">Fit to Paper</span>
+                        {scale === 'fit' && <Check className="w-3.5 h-3.5 text-indigo-600 dark:text-yellow-400" />}
                       </div>
                     </motion.button>
 
@@ -1074,23 +1110,18 @@ export const CustomerUploadView: React.FC<CustomerUploadViewProps> = ({
                         soundEffects.playOptionTick();
                         setScale('original');
                       }}
-                      className={`p-3 rounded-2xl border text-left flex items-start space-x-3 transition-all cursor-pointer ${
+                      className={`p-3 rounded-2xl border text-left flex items-center space-x-3 transition-all cursor-pointer ${
                         scale === 'original'
                           ? 'border-indigo-600 dark:border-yellow-400 bg-indigo-50/40 dark:bg-yellow-950/30 ring-2 ring-indigo-600/30 dark:ring-yellow-400/40 shadow-2xs'
                           : 'border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700 bg-white dark:bg-slate-850/50'
                       }`}
                     >
-                      <div className="w-7 h-7 rounded-xl bg-slate-100 dark:bg-slate-800 text-indigo-600 dark:text-yellow-400 flex items-center justify-center shrink-0 mt-0.5">
+                      <div className="w-7 h-7 rounded-xl bg-slate-100 dark:bg-slate-800 text-indigo-600 dark:text-yellow-400 flex items-center justify-center shrink-0">
                         <Maximize2 className="w-4 h-4" />
                       </div>
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center space-x-1.5">
-                          <span className="text-xs font-bold text-slate-900 dark:text-slate-100">Original Size</span>
-                          {scale === 'original' && <Check className="w-3.5 h-3.5 text-indigo-600 dark:text-yellow-400" />}
-                        </div>
-                        <span className="text-[11px] text-slate-500 dark:text-slate-400 block leading-tight mt-0.5">
-                          100% exact dimensions without resizing or scaling
-                        </span>
+                      <div className="flex items-center space-x-1.5 min-w-0">
+                        <span className="text-xs font-bold text-slate-900 dark:text-slate-100">Original Size</span>
+                        {scale === 'original' && <Check className="w-3.5 h-3.5 text-indigo-600 dark:text-yellow-400" />}
                       </div>
                     </motion.button>
                   </div>
@@ -1319,10 +1350,7 @@ export const CustomerUploadView: React.FC<CustomerUploadViewProps> = ({
                   <div className="w-7 h-7 rounded-xl bg-indigo-50 dark:bg-slate-800 text-indigo-600 dark:text-yellow-400 flex items-center justify-center font-bold text-xs">
                     3
                   </div>
-                  <div>
-                    <h2 className="text-sm sm:text-base font-bold text-slate-900 dark:text-slate-100">Pickup Details (Optional)</h2>
-                    <p className="text-[11px] text-slate-500 dark:text-slate-400">Name and phone for counter callout</p>
-                  </div>
+                  <h2 className="text-sm sm:text-base font-bold text-slate-900 dark:text-slate-100">Pickup Details (Optional)</h2>
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -1376,20 +1404,6 @@ export const CustomerUploadView: React.FC<CustomerUploadViewProps> = ({
 
             {/* RIGHT COLUMN: Sticky Order Summary & Submission Ticket (5 cols) */}
             <div className="lg:col-span-5 sticky top-24 space-y-4">
-              {/* Live Document Thumbnail Preview with Selected Print Specifications */}
-              <DocumentPrintPreview
-                docs={uploadedDocs}
-                activeDocId={activePreviewDocId || uploadedDocs[0]?.id}
-                onSelectDoc={(id) => setActivePreviewDocId(id)}
-                orientation={orientation}
-                scale={scale}
-                colorMode={colorMode}
-                paperSize={paperSize}
-                duplex={duplex}
-                binding={binding}
-                copies={copies}
-              />
-
               <div className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 shadow-md p-6 sm:p-7 relative overflow-hidden transition-colors">
                 <div className="absolute top-0 left-0 right-0 h-1.5 bg-gradient-to-r from-indigo-500 via-indigo-600 to-violet-600 dark:from-yellow-500 dark:via-amber-400 dark:to-yellow-500" />
 
@@ -1498,28 +1512,11 @@ export const CustomerUploadView: React.FC<CustomerUploadViewProps> = ({
                     </>
                   )}
                 </button>
-
-                <div className="mt-4 text-center">
-                  <p className="text-[11px] text-slate-400 dark:text-slate-500">
-                    Files are transferred securely &amp; deleted after pickup
-                  </p>
-                </div>
               </div>
             </div>
           </div>
         </form>
       )}
-
-      {/* File Upload Celebration Animation (When Documents are Loaded) */}
-      <DocumentUploadSuccessAnimation
-        isOpen={showUploadSuccessModal}
-        onClose={() => setShowUploadSuccessModal(false)}
-        uploadedCount={lastUploadedCount}
-        totalPages={totalPages}
-        documentNames={lastUploadedNames}
-        title="Documents Uploaded Successfully!"
-        autoCloseMs={3800}
-      />
 
       {/* Print Order Submission Success Animation (When Sent to Counter) */}
       <DocumentUploadSuccessAnimation
@@ -1527,8 +1524,8 @@ export const CustomerUploadView: React.FC<CustomerUploadViewProps> = ({
         onClose={() => setIsSubmissionSuccess(false)}
         uploadedCount={uploadedDocs.length}
         totalPages={totalPages}
-        title="Documents Uploaded & Sent to Counter!"
-        subtitle="Your documents have been dispatched to the live counter queue. Generating your 4-digit pickup slip..."
+        title="Sent to Counter"
+        subtitle="Generating your 4-digit pickup code..."
         autoCloseMs={0}
       />
     </div>

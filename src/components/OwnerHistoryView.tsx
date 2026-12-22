@@ -13,6 +13,7 @@ import {
   RefreshCw,
   Eye,
   Crown,
+  MessageCircle,
 } from 'lucide-react';
 import { PrintJob, ShopSettings, UploadedFileMeta } from '../types';
 import { triggerSystemPrint } from '../utils/printHelper';
@@ -29,6 +30,8 @@ export const OwnerHistoryView: React.FC<OwnerHistoryViewProps> = ({ shopSettings
   const [isLoading, setIsLoading] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
+  const [paymentFilter, setPaymentFilter] = useState<'all' | 'paid' | 'unpaid'>('all');
+  const [dateFilter, setDateFilter] = useState<'all' | 'today' | '7d' | 'month'>('all');
   const [previewFile, setPreviewFile] = useState<UploadedFileMeta | null>(null);
 
   const fetchHistory = async () => {
@@ -161,88 +164,224 @@ export const OwnerHistoryView: React.FC<OwnerHistoryViewProps> = ({ shopSettings
 
   const currency = shopSettings?.currency || '₹';
 
+  const filteredJobs = React.useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    const now = new Date();
+    const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+    const sevenDaysAgo = startOfToday - 6 * 24 * 60 * 60 * 1000;
+    const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1).getTime();
+
+    return jobs.filter((job) => {
+      if (paymentFilter !== 'all' && job.paymentStatus !== paymentFilter) return false;
+      const createdMs = new Date(job.createdAt || 0).getTime();
+      if (dateFilter === 'today' && createdMs < startOfToday) return false;
+      if (dateFilter === '7d' && createdMs < sevenDaysAgo) return false;
+      if (dateFilter === 'month' && createdMs < startOfMonth) return false;
+
+      if (q) {
+        const hay = [
+          job.otp,
+          job.customerName,
+          job.customerPhone,
+          job.notes,
+          ...job.files.map((f) => f.originalName),
+        ]
+          .filter(Boolean)
+          .join(' ')
+          .toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [jobs, searchQuery, paymentFilter, dateFilter]);
+
+  const archiveTotals = React.useMemo(() => {
+    return filteredJobs.reduce(
+      (acc, j) => {
+        const amt = j.pricing?.totalPrice || 0;
+        acc.total += amt;
+        if (j.paymentStatus === 'paid') acc.paid += amt;
+        else acc.unpaid += amt;
+        return acc;
+      },
+      { total: 0, paid: 0, unpaid: 0 }
+    );
+  }, [filteredJobs]);
+
+  const handleExportCsv = () => {
+    if (filteredJobs.length === 0) return;
+    const headers = ['OTP', 'Date', 'Customer', 'Phone', 'Color Mode', 'Copies', 'Paper Size', 'Files', 'Amount', 'Payment Status', 'Job Status'];
+    const esc = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+    const rows = filteredJobs.map((j) => [
+      j.otp,
+      new Date(j.createdAt).toLocaleString(),
+      j.customerName || 'Customer',
+      j.customerPhone || '',
+      j.settings.colorMode === 'color' ? 'Color' : 'B/W',
+      j.settings.copies,
+      j.settings.paperSize,
+      j.files.length,
+      j.pricing.totalPrice.toFixed(2),
+      j.paymentStatus,
+      j.status,
+    ]);
+    const csv = [headers.map(esc).join(','), ...rows.map((r) => r.map(esc).join(','))].join('\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    const slug = shopSettings?.shopSlug || 'store';
+    a.download = `${slug}-orders-${new Date().toISOString().split('T')[0]}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const getWhatsAppReceiptUrl = (job: PrintJob) => {
+    const digits = (job.customerPhone || '').replace(/\D/g, '');
+    if (digits.length < 8) return null;
+    const phone = digits.length === 10 ? `91${digits}` : digits;
+    const shop = shopSettings?.shopName || 'our store';
+    const msg = `Hello ${job.customerName || 'Customer'}, summary for print order OTP ${job.otp} at ${shop}: ${currency}${job.pricing.totalPrice.toFixed(2)} (${job.paymentStatus.toUpperCase()}) • Status: ${job.status.toUpperCase()}.`;
+    return `https://wa.me/${phone}?text=${encodeURIComponent(msg)}`;
+  };
+
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pb-12">
+    <div className="pb-12">
       {/* Page Header */}
-      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-5 sm:p-7 shadow-xs mb-6 transition-colors">
+      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-5 sm:p-6 shadow-xs mb-5 transition-colors space-y-4">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-          <div>
-            <div className="flex items-center space-x-2.5">
-              <span className="w-9 h-9 rounded-xl bg-indigo-50 dark:bg-slate-800 text-indigo-600 dark:text-yellow-400 border border-indigo-100 dark:border-slate-700 flex items-center justify-center font-bold text-sm shrink-0">
-                <FileText className="w-5 h-5" />
-              </span>
-              <h2 className="text-xl sm:text-2xl font-extrabold text-slate-900 dark:text-slate-100 tracking-tight">
+          <div className="flex items-center space-x-2.5">
+            <span className="w-9 h-9 rounded-xl bg-indigo-50 dark:bg-slate-800 text-indigo-600 dark:text-yellow-400 border border-indigo-100 dark:border-slate-700 flex items-center justify-center font-bold text-sm shrink-0">
+              <FileText className="w-5 h-5" />
+            </span>
+            <div>
+              <h2 className="text-xl font-extrabold text-slate-900 dark:text-slate-100 tracking-tight">
                 Order History &amp; Archives
               </h2>
             </div>
-            <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-1">
-              Search past customer print orders, verify payments, and reprint documents from the database
-            </p>
           </div>
 
-          {/* Search & Filter Bar */}
-          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 sm:gap-3 w-full lg:w-auto">
-            <form onSubmit={handleSearchSubmit} className="relative flex-1 sm:w-64 min-w-0">
-              <Search className="w-4 h-4 absolute left-3.5 top-3 text-slate-400" />
-              <input
-                type="text"
-                placeholder="Search OTP, name, phone..."
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl pl-9 pr-4 py-2 text-xs sm:text-sm text-slate-900 dark:text-slate-100 placeholder-slate-400 focus:outline-none focus:border-indigo-600 dark:focus:border-yellow-400 focus:bg-white dark:focus:bg-slate-900 transition-colors"
-              />
-            </form>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={handleExportCsv}
+              disabled={filteredJobs.length === 0}
+              className="inline-flex items-center space-x-1.5 px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 dark:bg-yellow-400 dark:hover:bg-yellow-300 text-white dark:text-slate-950 disabled:opacity-40 text-xs font-bold transition-colors cursor-pointer"
+              title="Download filtered orders as CSV for bookkeeping"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>Export CSV</span>
+            </button>
 
-            <div className="flex items-center space-x-2">
-              <select
-                value={statusFilter}
-                onChange={(e) => setStatusFilter(e.target.value)}
-                className="flex-1 sm:flex-initial bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs sm:text-sm text-slate-800 dark:text-slate-200 font-semibold focus:outline-none focus:border-indigo-600 dark:focus:border-yellow-400 focus:bg-white dark:focus:bg-slate-900 cursor-pointer"
-              >
-                <option value="all">All Statuses</option>
-                <option value="pending">Waiting (Pending)</option>
-                <option value="received">In Progress</option>
-                <option value="printed">Printed</option>
-                <option value="collected">Delivered</option>
-              </select>
+            <button
+              type="button"
+              onClick={fetchHistory}
+              className="p-2 rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 transition-colors cursor-pointer shrink-0"
+              title="Refresh order history"
+            >
+              <RefreshCw className={`w-4 h-4 ${isLoading ? 'animate-spin text-indigo-600 dark:text-yellow-400' : ''}`} />
+            </button>
+          </div>
+        </div>
 
-              <button
-                type="button"
-                onClick={fetchHistory}
-                className="p-2 rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 transition-colors cursor-pointer shrink-0"
-                title="Refresh order history"
-              >
-                <RefreshCw className={`w-4 h-4 ${isLoading ? 'animate-spin text-indigo-600 dark:text-yellow-400' : ''}`} />
-              </button>
-            </div>
+        {/* Search & Multi-Facet Filter Bar */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+          <form onSubmit={handleSearchSubmit} className="relative sm:col-span-2 lg:col-span-1">
+            <Search className="w-4 h-4 absolute left-3.5 top-2.5 text-slate-400" />
+            <input
+              type="text"
+              placeholder="Search OTP, name, phone..."
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl pl-9 pr-4 py-2 text-xs text-slate-900 dark:text-slate-100 placeholder-slate-400 focus:outline-none focus:border-indigo-600 dark:focus:border-yellow-400 focus:bg-white dark:focus:bg-slate-900 transition-colors"
+            />
+          </form>
+
+          <select
+            value={dateFilter}
+            onChange={(e) => setDateFilter(e.target.value as 'all' | 'today' | '7d' | 'month')}
+            className="bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs text-slate-800 dark:text-slate-200 font-semibold focus:outline-none focus:border-indigo-600 dark:focus:border-yellow-400 cursor-pointer"
+          >
+            <option value="all">All Time</option>
+            <option value="today">Today</option>
+            <option value="7d">Last 7 Days</option>
+            <option value="month">This Month</option>
+          </select>
+
+          <select
+            value={statusFilter}
+            onChange={(e) => setStatusFilter(e.target.value)}
+            className="bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs text-slate-800 dark:text-slate-200 font-semibold focus:outline-none focus:border-indigo-600 dark:focus:border-yellow-400 cursor-pointer"
+          >
+            <option value="all">All Statuses</option>
+            <option value="pending">Waiting (Pending)</option>
+            <option value="received">In Progress</option>
+            <option value="printed">Printed</option>
+            <option value="collected">Delivered</option>
+          </select>
+
+          <select
+            value={paymentFilter}
+            onChange={(e) => setPaymentFilter(e.target.value as 'all' | 'paid' | 'unpaid')}
+            className="bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs text-slate-800 dark:text-slate-200 font-semibold focus:outline-none focus:border-indigo-600 dark:focus:border-yellow-400 cursor-pointer"
+          >
+            <option value="all">All Payments</option>
+            <option value="paid">Paid Only</option>
+            <option value="unpaid">Unpaid Only</option>
+          </select>
+        </div>
+
+        {/* Filtered Cash Drawer Summary Strip */}
+        <div className="grid grid-cols-3 gap-2.5 pt-2 border-t border-slate-100 dark:border-slate-800">
+          <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200/70 dark:border-slate-700/70">
+            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 block">
+              Orders
+            </span>
+            <span className="text-base sm:text-lg font-black font-mono tabular-nums text-slate-900 dark:text-white">
+              {filteredJobs.length}
+            </span>
+          </div>
+          <div className="p-3 rounded-xl bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200/70 dark:border-emerald-800/60">
+            <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-300 block">
+              Paid Total
+            </span>
+            <span className="text-base sm:text-lg font-black font-mono tabular-nums text-emerald-800 dark:text-emerald-200">
+              {currency}{archiveTotals.paid.toFixed(0)}
+            </span>
+          </div>
+          <div className="p-3 rounded-xl bg-rose-50/70 dark:bg-rose-950/30 border border-rose-200/70 dark:border-rose-800/60">
+            <span className="text-[10px] font-bold uppercase tracking-wider text-rose-700 dark:text-rose-300 block">
+              Unpaid Due
+            </span>
+            <span className="text-base sm:text-lg font-black font-mono tabular-nums text-rose-800 dark:text-rose-200">
+              {currency}{archiveTotals.unpaid.toFixed(0)}
+            </span>
           </div>
         </div>
       </div>
 
       {/* Orders List / Table */}
-      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-5 sm:p-7 shadow-xs overflow-hidden transition-colors">
-        {isLoading && jobs.length === 0 ? (
+      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-5 sm:p-6 shadow-xs overflow-hidden transition-colors">
+        {isLoading && filteredJobs.length === 0 ? (
           <div className="text-center py-16 text-slate-400">
             <div className="w-6 h-6 border-2 border-indigo-600 dark:border-yellow-400 border-t-transparent rounded-full animate-spin mx-auto mb-2" />
             <span className="text-xs font-semibold">Loading database records...</span>
           </div>
-        ) : jobs.length === 0 ? (
+        ) : filteredJobs.length === 0 ? (
           <div className="text-center py-16 text-slate-400">
             <div className="w-12 h-12 rounded-2xl bg-slate-100 dark:bg-slate-800 text-slate-400 flex items-center justify-center mx-auto mb-3">
               <FileText className="w-6 h-6" />
             </div>
             <h4 className="text-base font-extrabold text-slate-900 dark:text-slate-100 mb-1">No Orders Found</h4>
             <p className="text-xs text-slate-500 dark:text-slate-400 max-w-sm mx-auto">
-              {searchQuery
-                ? `No orders matching "${searchQuery}". Try clearing search filters.`
-                : 'Customer orders and pickup codes will be archived here automatically.'}
+              {searchQuery ? `No orders matching "${searchQuery}".` : 'No orders match the current filters.'}
             </p>
           </div>
         ) : (
           <>
             {/* Mobile View: Cards (<md) */}
             <div className="block md:hidden space-y-3.5">
-              {jobs.map((job) => (
+              {filteredJobs.map((job) => (
                 <div
                   key={job.id}
                   className="bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 rounded-2xl p-4 space-y-3"
@@ -383,7 +522,7 @@ export const OwnerHistoryView: React.FC<OwnerHistoryViewProps> = ({ shopSettings
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                  {jobs.map((job) => (
+                  {filteredJobs.map((job) => (
                     <tr key={job.id} className="hover:bg-slate-50/80 dark:hover:bg-slate-800/50 transition-colors">
                       {/* OTP & Date */}
                       <td className="py-4 pr-4 align-top">
@@ -510,6 +649,22 @@ export const OwnerHistoryView: React.FC<OwnerHistoryViewProps> = ({ shopSettings
                             </button>
                           </>
                         )}
+
+                        {(() => {
+                          const wa = getWhatsAppReceiptUrl(job);
+                          if (!wa) return null;
+                          return (
+                            <a
+                              href={wa}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="inline-block p-1.5 rounded-xl border border-emerald-200 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/40 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 text-emerald-700 dark:text-emerald-300 transition-colors"
+                              title="Send order summary on WhatsApp"
+                            >
+                              <MessageCircle className="w-3.5 h-3.5" />
+                            </a>
+                          );
+                        })()}
 
                         <button
                           type="button"

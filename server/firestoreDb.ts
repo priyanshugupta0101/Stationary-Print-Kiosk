@@ -468,6 +468,89 @@ export async function deletePersistentJob(jobId: string): Promise<boolean> {
 }
 
 // -------------------------------------------------------------
+// PRINT DISPATCH QUEUE IN FIRESTORE (HARDWARE DIRECT PRINTING)
+// -------------------------------------------------------------
+
+export async function savePersistentPrintDispatch(dispatch: any): Promise<any> {
+  try {
+    const docRef = doc(firestoreDb, 'print_dispatch', dispatch.id);
+    const sanitized = JSON.parse(JSON.stringify(dispatch));
+    await setDoc(docRef, sanitized, { merge: true });
+    return sanitized;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `print_dispatch/${dispatch.id}`);
+    return dispatch;
+  }
+}
+
+export async function getPersistentPrintDispatchById(dispatchId: string): Promise<any | null> {
+  try {
+    const snap = await getDoc(doc(firestoreDb, 'print_dispatch', dispatchId));
+    if (snap.exists()) {
+      return snap.data();
+    }
+  } catch (err) {
+    handleFirestoreError(err, OperationType.GET, `print_dispatch/${dispatchId}`);
+  }
+  return null;
+}
+
+export async function listPersistentPrintDispatchesForShop(
+  shopSlugOrId: string,
+  statusFilter?: string
+): Promise<any[]> {
+  try {
+    const snap = await getDocs(collection(firestoreDb, 'print_dispatch'));
+    const cleanTarget = shopSlugOrId.trim().toLowerCase();
+    let list: any[] = [];
+    snap.forEach((docSnap) => {
+      const data = docSnap.data();
+      const sSlug = String(data.shopSlug || '').toLowerCase();
+      const sId = String(data.shopId || '').toLowerCase();
+      if (!cleanTarget || sSlug === cleanTarget || sId === cleanTarget) {
+        if (!statusFilter || data.status === statusFilter) {
+          list.push(data);
+        }
+      }
+    });
+    list.sort((a, b) => new Date(a.createdAt || 0).getTime() - new Date(b.createdAt || 0).getTime());
+    return list;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, 'print_dispatch');
+    return [];
+  }
+}
+
+export async function updatePersistentPrintDispatch(
+  dispatchId: string,
+  updates: Record<string, any>
+): Promise<any | null> {
+  try {
+    const docRef = doc(firestoreDb, 'print_dispatch', dispatchId);
+    const snap = await getDoc(docRef);
+    const current = snap.exists() ? snap.data() : { id: dispatchId };
+    const cleanUpdates: Record<string, any> = {};
+    for (const [k, v] of Object.entries(updates)) {
+      if (v !== undefined) {
+        cleanUpdates[k] = v;
+      }
+    }
+    const merged = JSON.parse(
+      JSON.stringify({
+        ...current,
+        ...cleanUpdates,
+        updatedAt: new Date().toISOString(),
+      })
+    );
+    await setDoc(docRef, merged, { merge: true });
+    return merged;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `print_dispatch/${dispatchId}`);
+    return null;
+  }
+}
+
+// -------------------------------------------------------------
 // RESET TEST / DEMO DATA (FOR SUPER ADMIN PANEL)
 // -------------------------------------------------------------
 

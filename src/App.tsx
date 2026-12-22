@@ -21,22 +21,74 @@ import { collection, onSnapshot, getDocs, query, where, limit } from 'firebase/f
 import { db } from './lib/firebase';
 import { calculateTrialRemaining } from './utils/trialHelper';
 import { saveRecentCustomerJob } from './utils/customerJobsStorage';
+import { resolveShopPrinters, createStarterPrinters } from './utils/printerDefaults';
 import { soundEffects } from './utils/soundEffects';
 import { Lock, AlertCircle, X, ArrowRight, Store, ShieldCheck, AlertOctagon, Clock, Volume2, VolumeX, Sparkles, Zap } from 'lucide-react';
 
-export default function App() {
-  // Support active shop slug (from ?shop= query param, sessionStorage, or default empty)
-  const initialShopSlug = typeof window !== 'undefined'
-    ? new URLSearchParams(window.location.search).get('shop') || sessionStorage.getItem('copy_active_shop_slug') || ''
-    : '';
+const INACTIVITY_TIMEOUT_MS = 10 * 60 * 1000; // 10 minutes
+const LAST_ACTIVE_KEY = 'copy_last_active_at';
+const LAST_SHOP_KEY = 'copy_last_shop_slug';
 
-  const [activeShopSlug, setActiveShopSlug] = useState<string>(initialShopSlug);
+function resolveInitialShopState(): { slug: string; wasReset: boolean } {
+  if (typeof window === 'undefined') return { slug: '', wasReset: false };
+  const params = new URLSearchParams(window.location.search);
+  const urlShop = (params.get('shop') || '').trim();
+  const mode = params.get('mode');
+  const isAuthPanel =
+    mode === 'owner' ||
+    mode === 'super-admin' ||
+    sessionStorage.getItem('copy_owner_unlocked') === 'true' ||
+    sessionStorage.getItem('copy_super_admin_authenticated') === 'true';
+
+  if (isAuthPanel) {
+    return {
+      slug: urlShop || sessionStorage.getItem('copy_active_shop_slug') || '',
+      wasReset: false,
+    };
+  }
+
+  const now = Date.now();
+  const lastActive = Number(localStorage.getItem(LAST_ACTIVE_KEY) || 0);
+  const lastShop = (localStorage.getItem(LAST_SHOP_KEY) || '').trim();
+  const savedSessionShop = (sessionStorage.getItem('copy_active_shop_slug') || '').trim();
+  const isIdleExpired = lastActive > 0 && now - lastActive > INACTIVITY_TIMEOUT_MS;
+
+  if (isIdleExpired) {
+    // If customer scanned a DIFFERENT store's QR (?shop=test-two != lastShop), honor that fresh scan
+    if (urlShop && urlShop !== lastShop) {
+      localStorage.setItem(LAST_ACTIVE_KEY, String(now));
+      localStorage.setItem(LAST_SHOP_KEY, urlShop);
+      sessionStorage.setItem('copy_active_shop_slug', urlShop);
+      return { slug: urlShop, wasReset: false };
+    }
+    // Otherwise >10 min idle elapsed: reset cleanly to the main COPY portal
+    sessionStorage.removeItem('copy_active_shop_slug');
+    localStorage.setItem(LAST_ACTIVE_KEY, String(now));
+    localStorage.setItem(LAST_SHOP_KEY, '');
+    if (urlShop && window.history?.replaceState) {
+      const cleanUrl = new URL(window.location.href);
+      cleanUrl.searchParams.delete('shop');
+      window.history.replaceState({}, '', cleanUrl.pathname + (cleanUrl.search || ''));
+    }
+    return { slug: '', wasReset: true };
+  }
+
+  const chosen = urlShop || savedSessionShop || '';
+  localStorage.setItem(LAST_ACTIVE_KEY, String(now));
+  localStorage.setItem(LAST_SHOP_KEY, chosen);
+  return { slug: chosen, wasReset: false };
+}
+
+export default function App() {
+  const initialShop = React.useMemo(() => resolveInitialShopState(), []);
+  const [activeShopSlug, setActiveShopSlug] = useState<string>(initialShop.slug);
   const [currentView, setCurrentView] = useState<AppNavView>(() => {
     if (typeof window !== 'undefined') {
       const mode = new URLSearchParams(window.location.search).get('mode');
       if (mode === 'super-admin') return 'super-admin';
       if (mode === 'owner') return 'owner';
       if (mode === 'direct-send' || mode === 'whatsapp' || mode === 'email') return 'direct-send';
+      if (initialShop.wasReset) return 'upload';
       const saved = sessionStorage.getItem('copy_current_view');
       if (saved === 'owner' || saved === 'super-admin' || saved === 'direct-send' || saved === 'upload') {
         return saved as AppNavView;
@@ -94,11 +146,34 @@ export default function App() {
     upiId: '',
     upiPayeeName: 'COPY',
     hasPin: false,
+    printers: createStarterPrinters(),
+    defaultPrinterId: 'printer_1_laser',
   };
 
   // Shop Settings & Queue Count
   const [shopSettings, setShopSettings] = useState<ShopSettings>(DEFAULT_INITIAL_SETTINGS);
   const [pendingQueueCount, setPendingQueueCount] = useState<number>(0);
+  const [selectedPrinterId, setSelectedPrinterId] = useState<string>(() => {
+    if (typeof window !== 'undefined') {
+      return sessionStorage.getItem('copy_selected_printer_id') || '';
+    }
+    return '';
+  });
+
+  const shopPrinters = resolveShopPrinters(shopSettings?.printers);
+  const activePrinterId =
+    shopPrinters.some((p) => p.id === selectedPrinterId)
+      ? selectedPrinterId
+      : shopSettings?.defaultPrinterId && shopPrinters.some((p) => p.id === shopSettings.defaultPrinterId)
+      ? shopSettings.defaultPrinterId
+      : shopPrinters[0]?.id || '';
+
+  const handleSelectPrinter = (printerId: string) => {
+    setSelectedPrinterId(printerId);
+    if (typeof window !== 'undefined') {
+      sessionStorage.setItem('copy_selected_printer_id', printerId);
+    }
+  };
 
   // Dark / Light Theme Mode
   const [theme, setTheme] = useState<'light' | 'dark'>(() => {
@@ -162,9 +237,16 @@ export default function App() {
       const res = await fetch(url);
       if (res.ok) {
         const data = await res.json();
-        // Sanitize any lingering legacy branding
-        if (data.shopName && data.shopName.toLowerCase().includes('royal')) {
+        if (!targetSlug) {
           data.shopName = 'COPY';
+          data.shopSlug = undefined;
+          data.shopId = undefined;
+        } else if (data.shopName && data.shopName.toLowerCase().includes('royal')) {
+          data.shopName = 'COPY';
+        }
+        const savedPin = typeof window !== 'undefined' ? sessionStorage.getItem('copy_owner_pin') : '';
+        if (!data.ownerPin && savedPin) {
+          data.ownerPin = savedPin;
         }
         setShopSettings(data);
         try {
@@ -247,10 +329,14 @@ export default function App() {
             ? (s.slug?.toLowerCase() === activeShopSlug.toLowerCase() || s.id === activeShopSlug)
             : false;
           if (match) {
+            const resolvedPrinters = resolveShopPrinters(s.settings?.printers || s.printers);
             setShopSettings((prev) => ({
               ...DEFAULT_INITIAL_SETTINGS,
               ...(prev || {}),
               ...(s.settings || {}),
+              printers: resolvedPrinters,
+              defaultPrinterId: s.settings?.defaultPrinterId || s.defaultPrinterId || resolvedPrinters[0]?.id,
+              printStationStatus: s.printStationStatus || s.settings?.printStationStatus || prev?.printStationStatus,
               shopName: s.name || s.settings?.shopName || 'COPY',
               shopSlug: s.slug || activeShopSlug,
               status: s.status,
@@ -283,15 +369,9 @@ export default function App() {
       console.warn('Could not attach Firestore onSnapshot in App:', e);
     }
 
-    // Support query parameters for direct links
+    // Initial deep-link mode handling on mount
     if (typeof window !== 'undefined') {
       const params = new URLSearchParams(window.location.search);
-      const urlShop = params.get('shop');
-      if (urlShop && urlShop !== activeShopSlug) {
-        setActiveShopSlug(urlShop);
-        sessionStorage.setItem('copy_active_shop_slug', urlShop);
-      }
-
       const mode = params.get('mode');
       if (mode === 'super-admin') {
         setCurrentView('super-admin');
@@ -316,6 +396,117 @@ export default function App() {
     };
   }, [activeShopSlug]);
 
+  const resetToMainCopySite = (silent = false) => {
+    setActiveShopSlug('');
+    setShopSettings(DEFAULT_INITIAL_SETTINGS);
+    setCurrentView('upload');
+    setCustomerStage('upload');
+    setActiveCustomerJob(null);
+    if (typeof window !== 'undefined') {
+      sessionStorage.removeItem('copy_active_shop_slug');
+      sessionStorage.setItem('copy_current_view', 'upload');
+      localStorage.setItem(LAST_SHOP_KEY, '');
+      localStorage.setItem(LAST_ACTIVE_KEY, String(Date.now()));
+      if (window.history?.replaceState) {
+        const cleanUrl = new URL(window.location.href);
+        cleanUrl.searchParams.delete('shop');
+        cleanUrl.searchParams.delete('mode');
+        window.history.replaceState({}, '', cleanUrl.pathname + (cleanUrl.search || ''));
+      }
+    }
+    fetchSettings('');
+    fetchPendingCount('');
+    if (!silent) {
+      setToastMessage({
+        text: 'Returned to main COPY hub after inactivity.',
+        type: 'info',
+      });
+      setTimeout(() => setToastMessage(null), 3500);
+    }
+  };
+
+  const handleSwitchShop = (slug: string) => {
+    const clean = slug.trim();
+    if (typeof window !== 'undefined') {
+      if (clean) {
+        sessionStorage.setItem('copy_active_shop_slug', clean);
+        localStorage.setItem(LAST_SHOP_KEY, clean);
+      } else {
+        sessionStorage.removeItem('copy_active_shop_slug');
+        localStorage.setItem(LAST_SHOP_KEY, '');
+      }
+      localStorage.setItem(LAST_ACTIVE_KEY, String(Date.now()));
+      if (window.history?.replaceState) {
+        const nextUrl = new URL(window.location.href);
+        if (clean) {
+          nextUrl.searchParams.set('shop', clean);
+        } else {
+          nextUrl.searchParams.delete('shop');
+        }
+        nextUrl.searchParams.delete('mode');
+        window.history.replaceState({}, '', nextUrl.pathname + (nextUrl.search || ''));
+      }
+    }
+    if (!clean) {
+      setShopSettings(DEFAULT_INITIAL_SETTINGS);
+    }
+    setActiveShopSlug(clean);
+    setCurrentView('upload');
+    setCustomerStage('upload');
+    setActiveCustomerJob(null);
+    fetchSettings(clean);
+    fetchPendingCount(clean);
+  };
+
+  // Monitor customer inactivity (>10 minutes) and automatically return to main COPY site
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+
+    const isProtectedPanel =
+      (currentView === 'owner' && isOwnerUnlocked) ||
+      (currentView === 'super-admin' && isSuperAdminAuthenticated);
+
+    const recordActivity = () => {
+      try {
+        localStorage.setItem(LAST_ACTIVE_KEY, String(Date.now()));
+      } catch {}
+    };
+
+    const checkInactivity = () => {
+      if (isProtectedPanel) {
+        recordActivity();
+        return;
+      }
+      const last = Number(localStorage.getItem(LAST_ACTIVE_KEY) || 0);
+      if (last > 0 && Date.now() - last > INACTIVITY_TIMEOUT_MS) {
+        if (activeShopSlug || currentView !== 'upload' || customerStage !== 'upload') {
+          resetToMainCopySite(true);
+        } else {
+          recordActivity();
+        }
+      }
+    };
+
+    const handleVisibilityOrFocus = () => {
+      if (document.visibilityState === 'visible') {
+        checkInactivity();
+      }
+    };
+
+    const events = ['pointerdown', 'keydown', 'touchstart', 'scroll'] as const;
+    events.forEach((ev) => window.addEventListener(ev, recordActivity, { passive: true }));
+    document.addEventListener('visibilitychange', handleVisibilityOrFocus);
+    window.addEventListener('focus', handleVisibilityOrFocus);
+    const timer = window.setInterval(checkInactivity, 30000);
+
+    return () => {
+      events.forEach((ev) => window.removeEventListener(ev, recordActivity));
+      document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
+      window.removeEventListener('focus', handleVisibilityOrFocus);
+      window.clearInterval(timer);
+    };
+  }, [activeShopSlug, currentView, customerStage, isOwnerUnlocked, isSuperAdminAuthenticated]);
+
   // Keep authenticated sessions and active tabs persistent across page reloads
   useEffect(() => {
     if (typeof window !== 'undefined') {
@@ -325,6 +516,10 @@ export default function App() {
       sessionStorage.setItem('copy_super_admin_authenticated', isSuperAdminAuthenticated ? 'true' : 'false');
       if (activeShopSlug) {
         sessionStorage.setItem('copy_active_shop_slug', activeShopSlug);
+        localStorage.setItem(LAST_SHOP_KEY, activeShopSlug);
+      } else {
+        sessionStorage.removeItem('copy_active_shop_slug');
+        localStorage.setItem(LAST_SHOP_KEY, '');
       }
     }
   }, [currentView, ownerSubTab, isOwnerUnlocked, isSuperAdminAuthenticated, activeShopSlug]);
@@ -353,6 +548,7 @@ export default function App() {
     setCurrentView('upload');
     if (typeof window !== 'undefined') {
       sessionStorage.removeItem('copy_owner_unlocked');
+      sessionStorage.removeItem('copy_owner_pin');
       sessionStorage.setItem('copy_current_view', 'upload');
       const url = new URL(window.location.href);
       if (url.searchParams.has('mode')) {
@@ -417,7 +613,7 @@ export default function App() {
         return;
       }
 
-      // Check if service was stopped/disabled by Super Admin
+      // Check if service was paused for this shop
       if (res.status === 403 || data?.isSuspended || data?.shopStatus === 'suspended') {
         setIsOwnerUnlocked(false);
         setShowPinModal(false);
@@ -428,7 +624,7 @@ export default function App() {
             status: 'suspended',
             isSuspended: true,
             suspensionReason:
-              data?.suspensionReason || data?.error || 'THE SUPER ADMIN HAS STOPPED YOUR SERVICE',
+              data?.suspensionReason || data?.error || 'This store account is currently paused. Contact support to reactivate.',
           });
         }
         return;
@@ -443,6 +639,7 @@ export default function App() {
         const effectiveSlug = data.shopSlug || data.settings?.shopSlug || activeShopSlug;
         if (typeof window !== 'undefined') {
           sessionStorage.setItem('copy_owner_unlocked', 'true');
+          sessionStorage.setItem('copy_owner_pin', cleanPin);
           sessionStorage.setItem('copy_current_view', 'owner');
           if (effectiveSlug) {
             sessionStorage.setItem('copy_active_shop_slug', effectiveSlug);
@@ -497,7 +694,7 @@ export default function App() {
               shopId: s.id,
               status: 'suspended',
               isSuspended: true,
-              suspensionReason: s.suspensionReason || 'THE SUPER ADMIN HAS STOPPED YOUR SERVICE',
+              suspensionReason: s.suspensionReason || 'This store account is currently paused. Contact support to reactivate.',
             });
             return;
           }
@@ -530,6 +727,7 @@ export default function App() {
           setActiveShopSlug(s.slug);
           if (typeof window !== 'undefined') {
             sessionStorage.setItem('copy_owner_unlocked', 'true');
+            sessionStorage.setItem('copy_owner_pin', cleanPin);
             sessionStorage.setItem('copy_current_view', 'owner');
             if (s.slug) {
               sessionStorage.setItem('copy_active_shop_slug', s.slug);
@@ -686,12 +884,14 @@ export default function App() {
         onQuickTrack={handleLookupCode}
         theme={theme}
         onToggleTheme={handleToggleTheme}
+        activeShopSlug={activeShopSlug}
+        onSelectShop={handleSwitchShop}
       />
 
       {/* Main Content Area */}
       <main className="flex-1">
         {currentView === 'super-admin' ? (
-          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6">
+          <div className="w-full">
             <SuperAdminView
               initialAuthenticated={isSuperAdminAuthenticated}
               onNavigateToCustomer={(slug) => {
@@ -726,6 +926,8 @@ export default function App() {
               onJobCreated={handleJobCreated}
               onLookupCode={handleLookupCode}
               onNavigateToDirectSend={() => setCurrentView('direct-send')}
+              activeShopSlug={activeShopSlug}
+              onSelectShop={handleSwitchShop}
             />
           ) : (
             activeCustomerJob && (
@@ -767,20 +969,29 @@ export default function App() {
             }}
           />
         ) : (
-          /* Owner Portal: Distinct Pages for Each Task */
-          <div>
-            <OwnerNavHeader
-              activeTab={ownerSubTab}
-              onSelectTab={setOwnerSubTab}
-              pendingCount={pendingQueueCount}
-              onLogout={handleOwnerLogout}
-            />
-
+          /* Owner Portal: Filled Left Sidebar Layout on Desktop */
+          <OwnerNavHeader
+            activeTab={ownerSubTab}
+            onSelectTab={setOwnerSubTab}
+            pendingCount={pendingQueueCount}
+            onLogout={handleOwnerLogout}
+            printers={shopPrinters}
+            selectedPrinterId={activePrinterId}
+            onSelectPrinter={handleSelectPrinter}
+            printStationStatus={shopSettings?.printStationStatus}
+            onManagePrinters={() => setOwnerSubTab('settings')}
+            shopName={shopSettings?.shopName}
+            shopSlug={activeShopSlug || shopSettings?.shopSlug}
+          >
             {/* Task 1: Live Counter Desk */}
             {ownerSubTab === 'desk' && (
               <OwnerDeskView
                 shopSettings={shopSettings}
                 onRefreshSettings={fetchSettings}
+                printers={shopPrinters}
+                selectedPrinterId={activePrinterId}
+                onSelectPrinter={handleSelectPrinter}
+                onManagePrinters={() => setOwnerSubTab('settings')}
               />
             )}
 
@@ -794,14 +1005,14 @@ export default function App() {
               <OwnerAnalyticsView shopSettings={shopSettings} />
             )}
 
-            {/* Task 4: Shop Pricing & SQLite DB Settings */}
+            {/* Shop Pricing & Rates Settings */}
             {ownerSubTab === 'settings' && (
               <OwnerSettingsView
                 shopSettings={shopSettings}
                 onSettingsUpdated={(updated) => setShopSettings(updated)}
               />
             )}
-          </div>
+          </OwnerNavHeader>
         )}
       </main>
 
@@ -827,20 +1038,20 @@ export default function App() {
             <h3 className="text-xl font-extrabold text-slate-900 dark:text-slate-100 mb-1">
               {activeShopSlug && shopSettings?.shopName && shopSettings.shopName !== 'COPY'
                 ? `${shopSettings.shopName} Login`
-                : 'Shop Operator Login'}
+                : 'Store Owner Login'}
             </h3>
             <p className="text-xs text-slate-500 dark:text-slate-400 mb-6 leading-relaxed">
-              Enter your shop's assigned PIN to unlock your counter console, view customer print orders, and manage desk operations.
+              Enter your store PIN to open the counter desk.
             </p>
 
             {shopSettings?.isTrialExpired && (
               <div className="p-3 mb-4 rounded-2xl bg-amber-100 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-800 text-amber-950 dark:text-amber-200 text-xs text-left shadow-xs">
                 <div className="flex items-center space-x-1.5 font-black uppercase text-amber-900 dark:text-amber-300 mb-1">
                   <Clock className="w-4 h-4 text-amber-700 dark:text-amber-400 shrink-0" />
-                  <span>YOUR FREE TRIAL SESSION IS EXPIRED</span>
+                  <span>Free Trial Ended</span>
                 </div>
                 <p className="text-[11px] text-amber-800 dark:text-amber-300 leading-relaxed font-medium">
-                  Your 7-day free trial session is expired. If you love the service, contact with the admin to activate your subscription!
+                  Your trial period has ended. Contact support to activate a plan.
                 </p>
                 <button
                   type="button"
@@ -850,7 +1061,7 @@ export default function App() {
                   }}
                   className="mt-2.5 w-full py-1.5 bg-amber-600 hover:bg-amber-700 text-white rounded-xl text-xs font-bold transition-colors cursor-pointer"
                 >
-                  Contact Super Admin
+                  View Plan Options
                 </button>
               </div>
             )}
@@ -859,10 +1070,10 @@ export default function App() {
               <div className="p-3 mb-4 rounded-2xl bg-rose-100 dark:bg-rose-950/40 border border-rose-300 dark:border-rose-800 text-rose-950 dark:text-rose-200 text-xs text-left shadow-xs">
                 <div className="flex items-center space-x-1.5 font-black uppercase text-rose-900 dark:text-rose-300 mb-1">
                   <AlertOctagon className="w-4 h-4 text-rose-700 dark:text-rose-400 shrink-0" />
-                  <span>THE SUPER ADMIN HAS STOPPED YOUR SERVICE</span>
+                  <span>Account Paused</span>
                 </div>
                 <p className="text-[11px] text-rose-800 dark:text-rose-300 leading-relaxed font-medium">
-                  This shop is currently deactivated. Logging into the counter desk is prohibited until restored by Super Admin.
+                  This store account is currently paused. Contact support to restore access.
                 </p>
                 <button
                   type="button"
@@ -872,7 +1083,7 @@ export default function App() {
                   }}
                   className="mt-2.5 w-full py-1.5 bg-rose-700 hover:bg-rose-800 text-white rounded-xl text-xs font-bold transition-colors cursor-pointer"
                 >
-                  View Service Stopped Notice
+                  View Account Status
                 </button>
               </div>
             )}
@@ -890,23 +1101,11 @@ export default function App() {
               />
 
               {pinError && (
-                <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-300 text-xs font-medium text-left space-y-2">
+                <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-300 text-xs font-medium text-left">
                   <div className="flex items-start space-x-2">
                     <AlertCircle className="w-4 h-4 shrink-0 text-rose-600 dark:text-rose-400 mt-0.5" />
                     <span className="leading-snug">{pinError}</span>
                   </div>
-                  {pinError.includes('Super Admin') && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setShowPinModal(false);
-                        setCurrentView('super-admin');
-                      }}
-                      className="w-full mt-1 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-lg text-xs transition-colors cursor-pointer"
-                    >
-                      Open Super Admin Panel
-                    </button>
-                  )}
                 </div>
               )}
 
@@ -922,7 +1121,7 @@ export default function App() {
 
               <div className="pt-1 flex items-center justify-center space-x-1.5 text-[11px] text-slate-400 dark:text-slate-500">
                 <ShieldCheck className="w-3.5 h-3.5 text-slate-400 dark:text-slate-500" />
-                <span>Protected operator terminal • Use assigned shop PIN</span>
+                <span>Store operator terminal</span>
               </div>
             </form>
           </div>
@@ -938,7 +1137,7 @@ export default function App() {
             </span>
             <span className="text-slate-300 dark:text-slate-700">•</span>
             <span className="text-[11px] text-slate-500 dark:text-slate-400">
-              High-Speed Document Hub
+              Document Printing Hub
             </span>
           </div>
 
@@ -952,7 +1151,7 @@ export default function App() {
                 setShowPinModal(true);
               }}
               className="inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 transition-colors cursor-pointer font-bold border border-slate-200 dark:border-slate-700"
-              title="Store Owner Login (Desk Console & Super Admin)"
+              title="Store Owner Login"
             >
               <Store className="w-3.5 h-3.5 text-indigo-500 dark:text-yellow-400" />
               <span>Store Owner</span>

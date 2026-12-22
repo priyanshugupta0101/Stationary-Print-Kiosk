@@ -25,26 +25,40 @@ import {
   Zap,
   SlidersHorizontal,
   Edit3,
-  HelpCircle,
   Info,
   Image as ImageIcon,
+  MessageCircle,
 } from 'lucide-react';
-import { PrintJob, ShopSettings, UploadedFileMeta, PrintExecutionMode } from '../types';
+import {
+  PrintJob,
+  ShopSettings,
+  UploadedFileMeta,
+  PrintExecutionMode,
+  ShopPrinterDevice,
+  PrintDispatchStatus,
+} from '../types';
 import { collection, doc, onSnapshot, query, where, getDocs, getDoc, updateDoc, limit } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import { FileViewerModal } from './FileViewerModal';
 import { CustomerQrModal } from './CustomerQrModal';
-import { MultiPrinterGuideModal } from './MultiPrinterGuideModal';
-import { triggerSystemPrint, triggerAutoPrint, AutoPrintOptions, PrinterMachineProfile } from '../utils/printHelper';
+import { triggerSystemPrint, triggerAutoPrint, PrinterMachineProfile } from '../utils/printHelper';
+import { resolveShopPrinters, PRINTER_TYPE_LABELS } from '../utils/printerDefaults';
 import { soundEffects } from '../utils/soundEffects';
 
 interface OwnerDeskViewProps {
   shopSettings: ShopSettings | null;
   onRefreshSettings: () => void;
+  printers?: ShopPrinterDevice[];
+  selectedPrinterId?: string;
+  onSelectPrinter?: (printerId: string) => void;
+  onManagePrinters?: () => void;
 }
 
 export const OwnerDeskView: React.FC<OwnerDeskViewProps> = ({
   shopSettings,
+  printers,
+  selectedPrinterId,
+  onManagePrinters,
 }) => {
   const [otpInput, setOtpInput] = useState('');
   const [activeJob, setActiveJob] = useState<PrintJob | null>(null);
@@ -56,24 +70,81 @@ export const OwnerDeskView: React.FC<OwnerDeskViewProps> = ({
   // Print execution mode: Automatic vs Manual
   const [printMode, setPrintMode] = useState<PrintExecutionMode>('automatic');
 
-  // Target Hardware Printer Machine Profile (Normal Document vs Glossy Photo vs Heavy Media)
-  const [printerProfile, setPrinterProfile] = useState<PrinterMachineProfile>(() => {
-    if (typeof window !== 'undefined') {
-      const saved = sessionStorage.getItem('copy_printer_profile');
-      if (
-        saved === 'machine_1_normal' ||
-        saved === 'machine_2_glossy' ||
-        saved === 'machine_3_heavy' ||
-        saved === 'machine_os_dialog'
-      ) {
-        return saved;
-      }
-    }
-    return 'machine_1_normal';
+  const shopPrinters = resolveShopPrinters(printers || shopSettings?.printers);
+
+  // Selected printing device for the currently open OTP job (defaults to top-bar selected printer)
+  const [jobPrinterId, setJobPrinterId] = useState<string>(() => {
+    return selectedPrinterId || shopSettings?.defaultPrinterId || shopPrinters[0]?.id || '';
   });
 
-  // Multi-Printer & Kiosk Mode Guide Modal
-  const [isPrinterGuideOpen, setIsPrinterGuideOpen] = useState(false);
+  // Track active hardware Print Dispatch progress
+  const [activeDispatch, setActiveDispatch] = useState<{
+    id: string;
+    printerName: string;
+    status: PrintDispatchStatus;
+    error?: string;
+  } | null>(null);
+
+  // Keep jobPrinterId synced when top-bar dropdown selection changes or printer list updates
+  useEffect(() => {
+    if (selectedPrinterId && shopPrinters.some((p) => p.id === selectedPrinterId)) {
+      setJobPrinterId(selectedPrinterId);
+    } else if (!shopPrinters.some((p) => p.id === jobPrinterId) && shopPrinters[0]?.id) {
+      setJobPrinterId(shopPrinters[0].id);
+    }
+  }, [selectedPrinterId, printers, shopSettings?.printers]);
+
+  // Reset per-job selected printer back to active top-bar printer whenever a new OTP job loads
+  useEffect(() => {
+    const preferred =
+      (selectedPrinterId && shopPrinters.some((p) => p.id === selectedPrinterId) && selectedPrinterId) ||
+      shopSettings?.defaultPrinterId ||
+      shopPrinters[0]?.id ||
+      '';
+    if (preferred) {
+      setJobPrinterId(preferred);
+    }
+    setActiveDispatch(null);
+  }, [activeJob?.id]);
+
+  // Listen to real-time hardware Print Dispatch status in Firestore
+  useEffect(() => {
+    if (!activeDispatch?.id) return;
+    let unsub: (() => void) | undefined;
+    try {
+      unsub = onSnapshot(doc(db, 'print_dispatch', activeDispatch.id), (snap) => {
+        if (!snap.exists()) return;
+        const data = snap.data() as { status?: PrintDispatchStatus; printerName?: string; error?: string };
+        if (data?.status) {
+          setActiveDispatch((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  status: data.status!,
+                  printerName: data.printerName || prev.printerName,
+                  error: data.error,
+                }
+              : null
+          );
+          if (data.status === 'completed') {
+            soundEffects.playPaymentSuccess();
+            setActionSuccess(`✓ Printed on ${data.printerName || 'selected machine'}!`);
+            if (activeJob) {
+              setActiveJob((prev) => (prev ? { ...prev, status: 'printed' } : null));
+            }
+            setTimeout(() => setActionSuccess(null), 4000);
+          } else if (data.status === 'failed') {
+            setErrorMsg(`Printer error on ${data.printerName || 'machine'}: ${data.error || 'Check printer connection'}`);
+          }
+        }
+      });
+    } catch {
+      // ignore listener error
+    }
+    return () => {
+      if (unsub) unsub();
+    };
+  }, [activeDispatch?.id]);
 
   // Pre-configured Machine Print Settings (For Automatic Direct Print)
   const [autoSettings, setAutoSettings] = useState<{
@@ -92,25 +163,21 @@ export const OwnerDeskView: React.FC<OwnerDeskViewProps> = ({
     copies: 1,
   });
 
-  // Handle Switching Target Printer Machine Profile
-  const handleSelectPrinterProfile = (profile: PrinterMachineProfile) => {
-    setPrinterProfile(profile);
-    if (typeof window !== 'undefined') {
-      sessionStorage.setItem('copy_printer_profile', profile);
+  const handleSelectJobPrinter = (printerId: string) => {
+    setJobPrinterId(printerId);
+    soundEffects.playOptionTick();
+    const target = shopPrinters.find((p) => p.id === printerId);
+    if (target) {
+      if (target.type === 'glossy_photo') {
+        setAutoSettings((prev) => ({ ...prev, colorMode: 'color', scale: 'original' }));
+      } else if (target.type === 'laser_bw') {
+        setAutoSettings((prev) => ({ ...prev, colorMode: 'bw', scale: 'fit' }));
+      } else if (target.type === 'inkjet_color' || target.type === 'heavy_stock') {
+        setAutoSettings((prev) => ({ ...prev, colorMode: 'color' }));
+      }
+      setActionSuccess(`Selected printer for OTP: ${target.name}`);
+      setTimeout(() => setActionSuccess(null), 2500);
     }
-    if (profile === 'machine_1_normal') {
-      setAutoSettings((prev) => ({ ...prev, colorMode: 'bw', scale: 'fit', paperSize: 'A4' }));
-      setActionSuccess('Target: Machine 1 (Document Laser A4 - B&W Plain Paper & 8mm Margin)');
-    } else if (profile === 'machine_2_glossy') {
-      setAutoSettings((prev) => ({ ...prev, colorMode: 'color', scale: 'original', paperSize: 'A4' }));
-      setActionSuccess('Target: Machine 2 (Glossy Photo & Frame - Full Color & 0mm Borderless)');
-    } else if (profile === 'machine_3_heavy') {
-      setAutoSettings((prev) => ({ ...prev, colorMode: 'color', scale: 'fit' }));
-      setActionSuccess('Target: Machine 3 (Heavy Cardstock / Thick Certificate Media)');
-    } else {
-      setActionSuccess('Target: Prompt OS Dialog (Choose Hardware Destination)');
-    }
-    setTimeout(() => setActionSuccess(null), 3500);
   };
 
   // QR Code Modal for two-device / customer mobile upload
@@ -125,6 +192,20 @@ export const OwnerDeskView: React.FC<OwnerDeskViewProps> = ({
   const [previewFile, setPreviewFile] = useState<UploadedFileMeta | null>(null);
 
   const otpInputRef = useRef<HTMLInputElement>(null);
+
+  // Keyboard shortcut: press '/' to focus OTP input quickly from anywhere on the desk
+  useEffect(() => {
+    const handleSlashShortcut = (e: KeyboardEvent) => {
+      if (e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey) return;
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName?.toLowerCase();
+      if (tag === 'input' || tag === 'textarea' || tag === 'select' || target?.isContentEditable) return;
+      e.preventDefault();
+      otpInputRef.current?.focus();
+    };
+    window.addEventListener('keydown', handleSlashShortcut);
+    return () => window.removeEventListener('keydown', handleSlashShortcut);
+  }, []);
 
   const rawOrigin = typeof window !== 'undefined' ? window.location.origin : '';
   const activeShopSlug = shopSettings?.shopSlug || (typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('shop') : '') || '';
@@ -590,28 +671,90 @@ export const OwnerDeskView: React.FC<OwnerDeskViewProps> = ({
     }
   }, [activeJob?.id]);
 
+  const getMachineProfileForDevice = (printer?: ShopPrinterDevice): PrinterMachineProfile => {
+    if (!printer) return 'machine_1_normal';
+    if (printer.type === 'glossy_photo') return 'machine_2_glossy';
+    if (printer.type === 'heavy_stock') return 'machine_3_heavy';
+    return 'machine_1_normal';
+  };
+
+  const executePrintToSelectedDevice = async (filesToPrint: UploadedFileMeta[]) => {
+    if (!activeJob || filesToPrint.length === 0) return;
+    const selectedPrinter =
+      shopPrinters.find((p) => p.id === jobPrinterId) ||
+      shopPrinters.find((p) => p.isDefault) ||
+      shopPrinters[0];
+
+    const machineLabel = selectedPrinter ? selectedPrinter.name : 'Default Printer';
+    const machineProfile = getMachineProfileForDevice(selectedPrinter);
+    const ownerPin =
+      shopSettings?.ownerPin ||
+      (typeof window !== 'undefined' ? sessionStorage.getItem('copy_owner_pin') : '') ||
+      '';
+
+    setErrorMsg(null);
+    let dispatchedToLiveStation = false;
+
+    // Attempt direct Print Dispatch via Counter PC Print Station when shopSlug & PIN are available
+    if (activeShopSlug && ownerPin && selectedPrinter) {
+      try {
+        const res = await fetch('/api/print-dispatch', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-owner-pin': ownerPin,
+          },
+          body: JSON.stringify({
+            jobId: activeJob.id,
+            otp: activeJob.otp,
+            shopSlug: activeShopSlug,
+            pin: ownerPin,
+            printerId: selectedPrinter.id,
+            files: filesToPrint,
+            settings: {
+              ...autoSettings,
+              duplex: activeJob.settings?.duplex || 'single',
+            },
+          }),
+        });
+        const data = await res.json().catch(() => null);
+        if (res.ok && data?.success && data?.dispatch) {
+          if (data.agentConnected) {
+            dispatchedToLiveStation = true;
+            setActiveDispatch({
+              id: data.dispatch.id,
+              printerName: selectedPrinter.name,
+              status: 'queued',
+            });
+            setActionSuccess(`Sent ${filesToPrint.length} file(s) directly to "${selectedPrinter.name}"!`);
+            soundEffects.playPaymentSuccess();
+            setTimeout(() => setActionSuccess(null), 4000);
+          }
+        }
+      } catch {
+        // Fallback smoothly to browser direct print
+      }
+    }
+
+    if (!dispatchedToLiveStation) {
+      setActionSuccess(`Printing ${filesToPrint.length} file(s) to ${machineLabel}...`);
+      for (const file of filesToPrint) {
+        await triggerAutoPrint(file.url, file.originalName, file.mimeType, {
+          ...autoSettings,
+          printerMachineProfile: machineProfile,
+          machineLabel,
+        });
+      }
+      soundEffects.playPaymentSuccess();
+      updateJobStatus(activeJob.id, 'printed');
+      setTimeout(() => setActionSuccess(null), 4000);
+    }
+  };
+
   // Print single file: Automatic (Direct machine output) vs Manual (OS settings)
   const handlePrintFile = async (file: UploadedFileMeta) => {
     if (printMode === 'automatic') {
-      const machineLabel =
-        printerProfile === 'machine_1_normal'
-          ? 'Machine 1 (Doc Laser)'
-          : printerProfile === 'machine_2_glossy'
-          ? 'Machine 2 (Glossy Photo Frame)'
-          : printerProfile === 'machine_3_heavy'
-          ? 'Machine 3 (Heavy Stock)'
-          : 'OS Spooler';
-      setActionSuccess(`⚡ Auto-Printing ${file.originalName} to ${machineLabel}...`);
-      await triggerAutoPrint(file.url, file.originalName, file.mimeType, {
-        ...autoSettings,
-        printerMachineProfile: printerProfile,
-        machineLabel,
-      });
-      soundEffects.playPaymentSuccess();
-      if (activeJob) {
-        updateJobStatus(activeJob.id, 'printed');
-      }
-      setTimeout(() => setActionSuccess(null), 3500);
+      await executePrintToSelectedDevice([file]);
     } else {
       triggerSystemPrint(file.url, file.originalName, file.mimeType);
       setActionSuccess(`Opening manual system print settings for ${file.originalName}`);
@@ -623,26 +766,7 @@ export const OwnerDeskView: React.FC<OwnerDeskViewProps> = ({
   const handlePrintAll = async () => {
     if (!activeJob || activeJob.files.length === 0) return;
     if (printMode === 'automatic') {
-      const machineLabel =
-        printerProfile === 'machine_1_normal'
-          ? 'Machine 1 (Doc Laser)'
-          : printerProfile === 'machine_2_glossy'
-          ? 'Machine 2 (Glossy Photo Frame)'
-          : printerProfile === 'machine_3_heavy'
-          ? 'Machine 3 (Heavy Stock)'
-          : 'OS Spooler';
-      setActionSuccess(`⚡ Auto-Printing all ${activeJob.files.length} documents to ${machineLabel}...`);
-      for (let i = 0; i < activeJob.files.length; i++) {
-        const file = activeJob.files[i];
-        await triggerAutoPrint(file.url, file.originalName, file.mimeType, {
-          ...autoSettings,
-          printerMachineProfile: printerProfile,
-          machineLabel,
-        });
-      }
-      soundEffects.playPaymentSuccess();
-      updateJobStatus(activeJob.id, 'printed');
-      setTimeout(() => setActionSuccess(null), 4000);
+      await executePrintToSelectedDevice(activeJob.files);
     } else {
       activeJob.files.forEach((file, index) => {
         setTimeout(() => {
@@ -656,8 +780,35 @@ export const OwnerDeskView: React.FC<OwnerDeskViewProps> = ({
 
   const currency = shopSettings?.currency || '₹';
 
+  const queueStats = pendingQueue.reduce(
+    (acc, j) => {
+      acc.totalValue += j.pricing?.totalPrice || 0;
+      if (j.paymentStatus !== 'paid') {
+        acc.unpaidValue += j.pricing?.totalPrice || 0;
+        acc.unpaidCount += 1;
+      }
+      if (j.settings?.colorMode === 'color') acc.colorCount += 1;
+      else acc.bwCount += 1;
+      return acc;
+    },
+    { totalValue: 0, unpaidValue: 0, unpaidCount: 0, colorCount: 0, bwCount: 0 }
+  );
+
+  const getWhatsAppPickupUrl = (job: PrintJob) => {
+    const digits = (job.customerPhone || '').replace(/\D/g, '');
+    if (digits.length < 8) return null;
+    const phone = digits.length === 10 ? `91${digits}` : digits;
+    const shop = shopSettings?.shopName || 'our print shop';
+    const paymentLine =
+      job.paymentStatus === 'paid'
+        ? `Payment: Paid (${currency}${job.pricing.totalPrice.toFixed(2)})`
+        : `Amount Due: ${currency}${job.pricing.totalPrice.toFixed(2)}`;
+    const text = `Hello ${job.customerName || 'Customer'}, your print order (OTP: ${job.otp}) at ${shop} is ready for pickup. ${paymentLine}. Thank you!`;
+    return `https://wa.me/${phone}?text=${encodeURIComponent(text)}`;
+  };
+
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pb-12">
+    <div className="pb-12">
       {/* Top OTP Terminal & Counter Portal Header */}
       <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-5 sm:p-6 shadow-xs mb-6 transition-colors">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-4 border-b border-slate-100 dark:border-slate-800">
@@ -674,9 +825,6 @@ export const OwnerDeskView: React.FC<OwnerDeskViewProps> = ({
             <h2 className="text-xl sm:text-2xl font-black text-slate-900 dark:text-slate-100 tracking-tight mt-1">
               Enter Customer 4-Digit OTP
             </h2>
-            <p className="text-xs text-slate-500 dark:text-slate-400">
-              Type the 4-digit code provided by the customer to pull up their print job directly
-            </p>
           </div>
 
           {/* Quick Counter Link & QR Poster Trigger */}
@@ -940,17 +1088,6 @@ export const OwnerDeskView: React.FC<OwnerDeskViewProps> = ({
               </div>
 
               <div className="flex items-center space-x-2">
-                {/* Multi-Printer Guide Modal Trigger */}
-                <button
-                  type="button"
-                  onClick={() => setIsPrinterGuideOpen(true)}
-                  className="inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-xl bg-indigo-50 dark:bg-yellow-950/60 hover:bg-indigo-100 dark:hover:bg-yellow-900/60 text-indigo-700 dark:text-yellow-400 text-xs font-bold border border-indigo-200 dark:border-yellow-800/80 transition-colors cursor-pointer"
-                  title="How to manage 2-3 printers and enable 0-click silent printing"
-                >
-                  <HelpCircle className="w-3.5 h-3.5" />
-                  <span>Multi-Printer &amp; Kiosk Guide</span>
-                </button>
-
                 {/* Toggle: Automatic vs Manual */}
                 <div className="inline-flex items-center p-1 rounded-xl bg-slate-200/80 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs font-black">
                   <button
@@ -982,111 +1119,87 @@ export const OwnerDeskView: React.FC<OwnerDeskViewProps> = ({
               </div>
             </div>
 
-            {/* Target Printer Machine Profile Selector (Normal Doc Laser vs Glossy Photo vs Heavy Media) */}
-            <div className="space-y-2">
-              <div className="flex items-center justify-between text-xs">
-                <span className="font-black text-slate-800 dark:text-slate-200 flex items-center space-x-1.5">
-                  <Printer className="w-3.5 h-3.5 text-indigo-600 dark:text-yellow-400" />
-                  <span>Target Printer Machine Profile:</span>
-                </span>
-                <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                  Select which physical printer handles this print
-                </span>
+            {/* Per-OTP Target Printing Device Dropdown Selector */}
+            <div className="p-3.5 sm:p-4 rounded-2xl bg-white dark:bg-slate-900 border border-indigo-200 dark:border-slate-700 space-y-2.5 shadow-2xs">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <label
+                  htmlFor="otp-printer-select-dropdown"
+                  className="text-xs font-black text-slate-900 dark:text-slate-100 flex items-center space-x-2"
+                >
+                  <Printer className="w-4 h-4 text-indigo-600 dark:text-yellow-400 shrink-0" />
+                  <span>Select Printing Device for OTP {activeJob.otp}</span>
+                </label>
+
+                <div className="flex items-center space-x-2">
+                  <span
+                    className={`inline-flex items-center text-[10px] font-bold px-2.5 py-0.5 rounded-full border ${
+                      shopSettings?.printStationStatus?.connected
+                        ? 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800'
+                        : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700'
+                    }`}
+                  >
+                    <span
+                      className={`w-1.5 h-1.5 rounded-full mr-1.5 ${
+                        shopSettings?.printStationStatus?.connected ? 'bg-emerald-500 animate-pulse' : 'bg-slate-400'
+                      }`}
+                    />
+                    {shopSettings?.printStationStatus?.connected
+                      ? `Counter Station Online (${shopSettings.printStationStatus.pcName || 'PC'})`
+                      : 'Browser Print Mode'}
+                  </span>
+
+                  {onManagePrinters && (
+                    <button
+                      type="button"
+                      onClick={onManagePrinters}
+                      className="text-[11px] font-bold text-indigo-600 dark:text-yellow-400 hover:underline cursor-pointer"
+                    >
+                      Manage Printers
+                    </button>
+                  )}
+                </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
-                {/* Machine 1: Document Laser */}
-                <button
-                  type="button"
-                  onClick={() => handleSelectPrinterProfile('machine_1_normal')}
-                  className={`p-3 rounded-2xl border text-left transition-all cursor-pointer ${
-                    printerProfile === 'machine_1_normal'
-                      ? 'bg-indigo-50/80 dark:bg-indigo-950/60 border-indigo-500 ring-2 ring-indigo-400/40 shadow-xs'
-                      : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 hover:border-slate-300'
-                  }`}
+              <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
+                <select
+                  id="otp-printer-select-dropdown"
+                  value={jobPrinterId}
+                  onChange={(e) => handleSelectJobPrinter(e.target.value)}
+                  className="flex-1 bg-slate-50 dark:bg-slate-800 border-2 border-indigo-200 dark:border-slate-700 focus:border-indigo-600 dark:focus:border-yellow-400 rounded-xl px-3.5 py-2.5 text-xs sm:text-sm font-extrabold text-slate-900 dark:text-slate-100 outline-none cursor-pointer transition-colors"
                 >
-                  <div className="flex items-center justify-between mb-1">
-                    <span className="text-xs font-black text-slate-900 dark:text-slate-100">
-                      Machine 1: Laser
-                    </span>
-                    <span className="text-[9px] font-extrabold uppercase px-1.5 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
-                      B&amp;W Doc
-                    </span>
-                  </div>
-                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                    A4 plain paper, Xerox &amp; office files (8mm margins).
-                  </p>
-                </button>
-
-                {/* Machine 2: Glossy Photo & Frame */}
-                <button
-                  type="button"
-                  onClick={() => handleSelectPrinterProfile('machine_2_glossy')}
-                  className={`p-3 rounded-2xl border text-left transition-all cursor-pointer ${
-                    printerProfile === 'machine_2_glossy'
-                      ? 'bg-emerald-50/80 dark:bg-emerald-950/60 border-emerald-500 ring-2 ring-emerald-400/40 shadow-xs'
-                      : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 hover:border-slate-300'
-                  }`}
-                >
-                  <div className="flex items-center justify-between mb-1">
-                    <span className="text-xs font-black text-slate-900 dark:text-slate-100">
-                      Machine 2: Glossy Photo
-                    </span>
-                    <span className="text-[9px] font-extrabold uppercase px-1.5 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-900 text-emerald-700 dark:text-emerald-300">
-                      Photo Frame
-                    </span>
-                  </div>
-                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                    High-res color, borderless photo frame paper (0mm margin).
-                  </p>
-                </button>
-
-                {/* Machine 3: Heavy Cardstock */}
-                <button
-                  type="button"
-                  onClick={() => handleSelectPrinterProfile('machine_3_heavy')}
-                  className={`p-3 rounded-2xl border text-left transition-all cursor-pointer ${
-                    printerProfile === 'machine_3_heavy'
-                      ? 'bg-purple-50/80 dark:bg-purple-950/60 border-purple-500 ring-2 ring-purple-400/40 shadow-xs'
-                      : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 hover:border-slate-300'
-                  }`}
-                >
-                  <div className="flex items-center justify-between mb-1">
-                    <span className="text-xs font-black text-slate-900 dark:text-slate-100">
-                      Machine 3: Heavy Stock
-                    </span>
-                    <span className="text-[9px] font-extrabold uppercase px-1.5 py-0.5 rounded-full bg-purple-100 dark:bg-purple-900 text-purple-700 dark:text-purple-300">
-                      Thick Media
-                    </span>
-                  </div>
-                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                    Certificates, report covers &amp; cardstock printing.
-                  </p>
-                </button>
-
-                {/* Machine 4: Prompt OS Dialog */}
-                <button
-                  type="button"
-                  onClick={() => handleSelectPrinterProfile('machine_os_dialog')}
-                  className={`p-3 rounded-2xl border text-left transition-all cursor-pointer ${
-                    printerProfile === 'machine_os_dialog'
-                      ? 'bg-amber-50/80 dark:bg-amber-950/60 border-amber-500 ring-2 ring-amber-400/40 shadow-xs'
-                      : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 hover:border-slate-300'
-                  }`}
-                >
-                  <div className="flex items-center justify-between mb-1">
-                    <span className="text-xs font-black text-slate-900 dark:text-slate-100">
-                      System Spooler
-                    </span>
-                    <span className="text-[9px] font-extrabold uppercase px-1.5 py-0.5 rounded-full bg-amber-100 dark:bg-amber-900 text-amber-700 dark:text-amber-300">
-                      Choose in OS
-                    </span>
-                  </div>
-                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                    Always prompt the OS dialog to manually choose destination.
-                  </p>
-                </button>
+                  {shopPrinters.map((printer) => (
+                    <option key={printer.id} value={printer.id}>
+                      {printer.name} — {PRINTER_TYPE_LABELS[printer.type] || 'Printer'} ({printer.systemPrinterName})
+                      {printer.isDefault ? ' ★ Default' : ''}
+                    </option>
+                  ))}
+                </select>
               </div>
+
+              {activeDispatch && (
+                <div
+                  className={`px-3 py-2 rounded-xl text-xs font-bold flex items-center justify-between border ${
+                    activeDispatch.status === 'completed'
+                      ? 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800'
+                      : activeDispatch.status === 'failed'
+                      ? 'bg-rose-50 dark:bg-rose-950/50 text-rose-700 dark:text-rose-300 border-rose-200 dark:border-rose-800'
+                      : 'bg-indigo-50 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-300 border-indigo-200 dark:border-indigo-800'
+                  }`}
+                >
+                  <span>
+                    Target Machine: <strong>{activeDispatch.printerName}</strong>
+                  </span>
+                  <span className="uppercase tracking-wider text-[10px]">
+                    {activeDispatch.status === 'queued'
+                      ? 'Sending to Counter PC...'
+                      : activeDispatch.status === 'printing'
+                      ? 'Printing Now...'
+                      : activeDispatch.status === 'completed'
+                      ? 'Printed on Hardware ✓'
+                      : `Error: ${activeDispatch.error || 'Failed'}`}
+                  </span>
+                </div>
+              )}
             </div>
 
             {/* When Automatic Mode is Selected */}
@@ -1095,10 +1208,7 @@ export const OwnerDeskView: React.FC<OwnerDeskViewProps> = ({
                 <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                   <span className="font-extrabold text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
                     <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-                    Machine Pre-Set Layout (Direct Output to Printer):
-                  </span>
-                  <span className="text-[11px] text-slate-500 dark:text-slate-400 italic">
-                    Prints directly according to selected settings without re-selecting in OS dialog!
+                    Machine Pre-Set Layout
                   </span>
                 </div>
 
@@ -1175,14 +1285,11 @@ export const OwnerDeskView: React.FC<OwnerDeskViewProps> = ({
               </div>
             ) : (
               /* When Manual Mode is Selected */
-              <div className="p-3 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/80 rounded-xl space-y-1 text-xs">
+              <div className="p-3 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/80 rounded-xl text-xs">
                 <span className="font-bold text-amber-900 dark:text-amber-200 flex items-center gap-1.5">
                   <Settings2 className="w-4 h-4 text-amber-600 dark:text-amber-400" />
-                  <span>Manual Print &amp; External Edit Mode Active</span>
+                  <span>Manual OS Print Dialog Active</span>
                 </span>
-                <p className="text-[11px] text-amber-800 dark:text-amber-300 leading-relaxed font-medium">
-                  When you click <strong>PRINT</strong> below, the full operating system print dialog will open. You can choose any printer device, configure margins, or click <strong>Download</strong> to edit the document in Photoshop, Word, or Canva before printing.
-                </p>
               </div>
             )}
           </div>
@@ -1324,6 +1431,23 @@ export const OwnerDeskView: React.FC<OwnerDeskViewProps> = ({
                     : 'Complete & Deliver'}
                 </span>
               </button>
+
+              {(() => {
+                const waUrl = getWhatsAppPickupUrl(activeJob);
+                if (!waUrl) return null;
+                return (
+                  <a
+                    href={waUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="px-4 py-2.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/50 dark:hover:bg-emerald-900/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 text-xs font-bold transition-all flex items-center justify-center space-x-1.5"
+                    title="Notify customer on WhatsApp that their print is ready"
+                  >
+                    <MessageCircle className="w-4 h-4" />
+                    <span>WhatsApp Ready</span>
+                  </a>
+                );
+              })()}
             </div>
 
             <button
@@ -1349,9 +1473,6 @@ export const OwnerDeskView: React.FC<OwnerDeskViewProps> = ({
             <h3 className="text-base font-extrabold text-slate-900 dark:text-slate-100">
               Waiting Counter Queue ({pendingQueue.length})
             </h3>
-            <span className="text-xs text-slate-400 dark:text-slate-500 hidden sm:inline">
-              • Click any customer below to load their print job directly at the top
-            </span>
           </div>
           <button
             type="button"
@@ -1363,15 +1484,50 @@ export const OwnerDeskView: React.FC<OwnerDeskViewProps> = ({
           </button>
         </div>
 
+        {/* Waiting Queue Quick Stats Strip */}
+        {pendingQueue.length > 0 && (
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 mb-5">
+            <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200/80 dark:border-slate-700/80">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 block">
+                Queue Value
+              </span>
+              <span className="text-base font-black font-mono tabular-nums text-slate-900 dark:text-white">
+                {currency}{queueStats.totalValue.toFixed(0)}
+              </span>
+            </div>
+            <div className="p-3 rounded-xl bg-rose-50/70 dark:bg-rose-950/30 border border-rose-200/70 dark:border-rose-800/60">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-rose-700 dark:text-rose-300 block">
+                To Collect ({queueStats.unpaidCount})
+              </span>
+              <span className="text-base font-black font-mono tabular-nums text-rose-800 dark:text-rose-200">
+                {currency}{queueStats.unpaidValue.toFixed(0)}
+              </span>
+            </div>
+            <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200/80 dark:border-slate-700/80">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 block">
+                Black &amp; White
+              </span>
+              <span className="text-base font-black font-mono tabular-nums text-slate-900 dark:text-white">
+                {queueStats.bwCount}
+              </span>
+            </div>
+            <div className="p-3 rounded-xl bg-amber-50/70 dark:bg-amber-950/30 border border-amber-200/70 dark:border-amber-800/60">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-amber-700 dark:text-amber-300 block">
+                Color Orders
+              </span>
+              <span className="text-base font-black font-mono tabular-nums text-amber-800 dark:text-amber-200">
+                {queueStats.colorCount}
+              </span>
+            </div>
+          </div>
+        )}
+
         {pendingQueue.length === 0 ? (
-          <div className="text-center py-8 sm:py-12 text-slate-400 dark:text-slate-500">
+          <div className="text-center py-8 sm:py-10 text-slate-400 dark:text-slate-500">
             <div className="w-12 h-12 rounded-2xl bg-slate-100 dark:bg-slate-800 text-slate-400 dark:text-slate-500 flex items-center justify-center mx-auto mb-3">
               <Printer className="w-6 h-6" />
             </div>
-            <p className="text-xs sm:text-sm font-bold text-slate-600 dark:text-slate-300">No customers currently waiting in the queue.</p>
-            <p className="text-xs text-slate-400 dark:text-slate-500 mt-1 max-w-sm mx-auto">
-              When a customer uploads documents from their phone or laptop, their 4-digit code and documents will appear here automatically.
-            </p>
+            <p className="text-xs sm:text-sm font-bold text-slate-600 dark:text-slate-300">No waiting jobs in queue</p>
           </div>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
@@ -1441,18 +1597,12 @@ export const OwnerDeskView: React.FC<OwnerDeskViewProps> = ({
         <FileViewerModal file={previewFile} onClose={() => setPreviewFile(null)} />
       )}
 
-      {/* Two-Device / Mobile Customer Upload QR Modal */}
+      {/* Customer Upload QR Modal */}
       <CustomerQrModal
         isOpen={isQrModalOpen}
         onClose={() => setIsQrModalOpen(false)}
         shopName={shopSettings?.shopName}
         shopSettings={shopSettings}
-      />
-
-      {/* Multi-Printer Machine Selection & 0-Click Kiosk Guide Modal */}
-      <MultiPrinterGuideModal
-        isOpen={isPrinterGuideOpen}
-        onClose={() => setIsPrinterGuideOpen(false)}
       />
     </div>
   );

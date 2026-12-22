@@ -41,7 +41,7 @@ export const ResetDataModal: React.FC<ResetDataModalProps> = ({
 
     const cleanPin = adminPin.trim();
     if (!cleanPin) {
-      setError('Please enter your Super Admin Key to authorize this database reset.');
+      setError('Please enter your Admin Key to authorize this reset.');
       return;
     }
 
@@ -87,7 +87,7 @@ export const ResetDataModal: React.FC<ResetDataModalProps> = ({
         );
         onClose();
       } else {
-        setError(data?.error || 'Failed to reset test data. Please verify your Super Admin Key.');
+        setError(data?.error || 'Failed to reset test data. Please verify your Admin Key.');
       }
     } catch (err: any) {
       setError(err.message || 'Network error while attempting database reset.');
@@ -242,7 +242,7 @@ export const ResetDataModal: React.FC<ResetDataModalProps> = ({
           {/* Admin Security PIN */}
           <div className="space-y-1.5 pt-2">
             <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
-              Super Admin Key Authorization <span className="text-rose-500">*</span>
+              Admin Key <span className="text-rose-500">*</span>
             </label>
             <div className="relative">
               <Lock className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
@@ -250,13 +250,10 @@ export const ResetDataModal: React.FC<ResetDataModalProps> = ({
                 type="password"
                 value={adminPin}
                 onChange={(e) => setAdminPin(e.target.value)}
-                placeholder="Enter Super Admin Key (e.g. PRINT145214)"
+                placeholder="Enter Admin PIN"
                 className="w-full pl-9 pr-4 py-2.5 text-sm rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-rose-500"
               />
             </div>
-            <p className="text-[11px] text-slate-500 dark:text-slate-400">
-              Default Super Admin Master Key: <code className="font-mono bg-slate-100 dark:bg-slate-800 px-1 py-0.5 rounded text-indigo-600 dark:text-indigo-400">PRINT145214</code>
-            </p>
           </div>
 
           {/* Footer Action Buttons */}

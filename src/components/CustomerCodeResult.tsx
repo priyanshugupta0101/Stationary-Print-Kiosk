@@ -614,58 +614,38 @@ export const CustomerCodeResult: React.FC<CustomerCodeResultProps> = ({
                       </div>
                     </div>
 
-                    {/* UPI Payment Fix & Step-by-Step Instructions Card */}
-                    <div className="p-4 rounded-2xl bg-gradient-to-br from-amber-50 to-orange-50 dark:from-amber-950/40 dark:to-orange-950/30 border-2 border-amber-300 dark:border-amber-700/80 space-y-3 text-left shadow-sm">
-                      <div className="flex items-center justify-between">
-                        <div className="flex items-center space-x-2 text-xs font-black text-amber-900 dark:text-amber-200">
-                          <Smartphone className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
-                          <span>Direct Payment Guide &amp; Fix</span>
-                        </div>
-                        <span className="text-[10px] font-black px-2 py-0.5 rounded-full bg-amber-200 dark:bg-amber-900 text-amber-900 dark:text-amber-200 border border-amber-300 dark:border-amber-600">
-                          Amount: {currency}{formattedPrice}
+                    {/* Pay via UPI ID & Quick Copy */}
+                    <div className="p-3.5 bg-slate-50 dark:bg-slate-800/80 rounded-2xl border border-slate-200 dark:border-slate-700 space-y-2 text-left">
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="font-bold text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
+                          <Smartphone className="w-3.5 h-3.5 text-indigo-600 dark:text-yellow-400" />
+                          <span>Shop UPI ID:</span>
+                        </span>
+                        <span className="font-mono font-bold text-[11px] text-emerald-600 dark:text-emerald-400">
+                          {currency}{formattedPrice}
                         </span>
                       </div>
-
-                      {/* Step 1: Copy UPI ID Method */}
-                      <div className="p-3 bg-white dark:bg-slate-900 rounded-xl border border-amber-200 dark:border-amber-800 space-y-2">
-                        <span className="text-[11px] font-black text-slate-800 dark:text-slate-200 block">
-                          Method 1: Pay directly to UPI ID (Fastest)
-                        </span>
-                        <div className="flex items-center gap-2">
-                          <div className="flex-1 px-3 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-mono font-black text-slate-900 dark:text-slate-100 truncate select-all">
-                            {upiId}
-                          </div>
-                          <button
-                            type="button"
-                            onClick={copyUpiId}
-                            className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 dark:bg-yellow-500 dark:hover:bg-yellow-400 dark:text-slate-950 text-white text-xs font-bold shrink-0 transition-colors cursor-pointer flex items-center space-x-1"
-                          >
-                            {copiedUpi ? (
-                              <>
-                                <Check className="w-3.5 h-3.5" />
-                                <span>Copied!</span>
-                              </>
-                            ) : (
-                              <>
-                                <Copy className="w-3.5 h-3.5" />
-                                <span>Copy UPI</span>
-                              </>
-                            )}
-                          </button>
+                      <div className="flex items-center gap-2">
+                        <div className="flex-1 px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-mono font-bold text-slate-900 dark:text-slate-100 truncate select-all">
+                          {upiId}
                         </div>
-                        <p className="text-[11px] text-slate-600 dark:text-slate-300 leading-snug font-medium">
-                          <strong>Instruction:</strong> Copy the UPI ID above ➔ Open Google Pay / PhonePe / Paytm ➔ Tap <strong>&quot;Pay UPI ID&quot;</strong> ➔ Paste <code className="px-1 py-0.5 bg-slate-100 dark:bg-slate-800 rounded font-bold">{upiId}</code> ➔ Enter exact amount <strong className="text-emerald-600 dark:text-emerald-400 font-bold">{currency}{formattedPrice}</strong> and pay.
-                        </p>
-                      </div>
-
-                      {/* Step 2: Screenshot QR Method */}
-                      <div className="p-3 bg-white dark:bg-slate-900 rounded-xl border border-amber-200 dark:border-amber-800 space-y-1.5">
-                        <span className="text-[11px] font-black text-slate-800 dark:text-slate-200 block">
-                          Method 2: Pay via QR Screenshot
-                        </span>
-                        <p className="text-[11px] text-slate-600 dark:text-slate-300 leading-snug font-medium">
-                          <strong>Instruction:</strong> Take a <strong>screenshot</strong> of the QR code below ➔ Open Google Pay / PhonePe scanner ➔ Tap the <strong>gallery/photo icon</strong> ➔ Select the screenshot ➔ Pay <strong>{currency}{formattedPrice}</strong>.
-                        </p>
+                        <button
+                          type="button"
+                          onClick={copyUpiId}
+                          className="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 dark:bg-yellow-400 dark:hover:bg-yellow-300 dark:text-slate-950 text-white text-xs font-bold shrink-0 transition-colors cursor-pointer flex items-center space-x-1 shadow-xs"
+                        >
+                          {copiedUpi ? (
+                            <>
+                              <Check className="w-3.5 h-3.5" />
+                              <span>Copied!</span>
+                            </>
+                          ) : (
+                            <>
+                              <Copy className="w-3.5 h-3.5" />
+                              <span>Copy UPI</span>
+                            </>
+                          )}
+                        </button>
                       </div>
                     </div>
 

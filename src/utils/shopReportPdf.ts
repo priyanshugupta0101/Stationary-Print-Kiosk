@@ -565,8 +565,8 @@ export async function generateAndDownloadShopReportPdf(
   page2.drawText('PASS-A+', { x: sealX + 26, y: signY - 50, size: 8, font: fontBold, color: rgb(0.4, 0.95, 0.6) });
 
   // Page 2 Footer
-  page2.drawText('Page 2 of 2  *  COPY Cloud Admin Fleet Reporting  *  Generated for Platform Super Admin', {
-    x: p2W / 2 - 185,
+  page2.drawText('Page 2 of 2  *  COPY Cloud Fleet Reporting', {
+    x: p2W / 2 - 105,
     y: 20,
     size: 8,
     font: fontRegular,

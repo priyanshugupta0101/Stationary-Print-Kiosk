@@ -4,7 +4,6 @@ import {
   Store,
   Sparkles,
   QrCode,
-  Smartphone,
   Play,
   Plus,
   RefreshCw,
@@ -14,30 +13,27 @@ import {
   CreditCard,
   Copy,
   Check,
-  ExternalLink,
   Edit,
   Trash2,
-  DollarSign,
-  TrendingUp,
-  FileText,
-  Lock,
-  KeyRound,
-  ArrowRight,
-  MessageCircle,
-  BarChart3,
   Power,
   PowerOff,
-  AlertTriangle,
   Zap,
   FileDown,
   Clock,
   Hourglass,
-  Calendar,
   RotateCcw,
-  Database,
   PhoneCall,
   Mail,
   Headphones,
+  KeyRound,
+  LayoutGrid,
+  List,
+  Download,
+  BarChart3,
+  MessageCircle,
+  Share2,
+  AlertTriangle,
+  ExternalLink,
 } from 'lucide-react';
 import { ShopTenant, SuperAdminStats } from '../../types';
 import { collection, onSnapshot, doc, deleteDoc, query, where, getDocs, setDoc, getDoc } from 'firebase/firestore';
@@ -59,6 +55,17 @@ interface SuperAdminViewProps {
 }
 
 export type SuperAdminTab = 'shops' | 'generate' | 'standee' | 'demo' | 'analytics' | 'demo_sandbox' | 'helpline';
+
+const parseSafeJson = (text: string) => {
+  try {
+    if (text && (text.trim().startsWith('{') || text.trim().startsWith('['))) {
+      return JSON.parse(text);
+    }
+  } catch {
+    // ignore malformed json
+  }
+  return null;
+};
 
 export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
   onNavigateToCustomer,
@@ -85,10 +92,9 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
   const [pinError, setPinError] = useState<string | null>(null);
   const [verifying, setVerifying] = useState(false);
 
-  // Active view tab
   const [activeTab, setActiveTab] = useState<SuperAdminTab>('shops');
+  const [viewMode, setViewMode] = useState<'table' | 'cards'>('table');
 
-  // Demo Mode Sandbox Toggle (Simulate pre-configured dummy shop without affecting real shops)
   const [isDemoMode, setIsDemoMode] = useState<boolean>(() => {
     if (typeof window !== 'undefined') {
       return localStorage.getItem('super_admin_demo_mode') === 'true';
@@ -103,45 +109,41 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
     }
     if (enabled) {
       setActiveTab('demo_sandbox');
-      showToast('✨ Demo Sandbox Mode activated! Simulating Apex Digital Prints dummy shop.');
+      showToast('Sandbox Mode enabled.');
     } else {
       if (activeTab === 'demo_sandbox') {
         setActiveTab('shops');
       }
-      showToast('Demo Mode disabled. Returned to live production shops.');
+      showToast('Returned to live stores.');
     }
   };
 
-  // Multi-shop data
   const [shops, setShops] = useState<ShopTenant[]>([]);
   const [stats, setStats] = useState<SuperAdminStats | null>(null);
   const [loading, setLoading] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
-  const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'trial' | 'suspended'>('all');
+  const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'trial' | 'expiring' | 'suspended'>('all');
 
-  // Modals & Selected Shop
   const [selectedShopForStandee, setSelectedShopForStandee] = useState<ShopTenant | null>(null);
   const [selectedShopForEdit, setSelectedShopForEdit] = useState<ShopTenant | null>(null);
   const [selectedShopForSubscription, setSelectedShopForSubscription] = useState<ShopTenant | null>(null);
   const [activeDemoShop, setActiveDemoShop] = useState<ShopTenant | null>(null);
   const [isResetDataModalOpen, setIsResetDataModalOpen] = useState(false);
 
-  // Free trial & Report operations
   const [downloadingReportSlug, setDownloadingReportSlug] = useState<string | null>(null);
   const [extendingTrialSlug, setExtendingTrialSlug] = useState<string | null>(null);
-  const [convertingPlanSlug, setConvertingPlanSlug] = useState<string | null>(null);
+  const [togglingShopSlug, setTogglingShopSlug] = useState<string | null>(null);
 
   const [notification, setNotification] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
-  // Platform Provider Helpline & Support Details
   const [contactData, setContactData] = useState({
     name: 'Priyanshu Gupta',
     phone: '+91 98765 00111',
     email: 'guptapriyanshu0101@gmail.com',
     whatsappNumber: '+91 98765 00111',
-    serviceProviderTitle: 'Platform Service Provider & Super Admin',
-    customNote: 'Please contact the service provider to renew your shop subscription, extend your free trial, or reactivate your kiosk services.',
+    serviceProviderTitle: 'Support & Billing Lead',
+    customNote: 'Contact support to renew your store subscription or reactivate your counter.',
   });
   const [savingContact, setSavingContact] = useState(false);
 
@@ -164,7 +166,6 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
 
   const loadContactData = async () => {
     try {
-      // 1. Direct Firestore check for instant response
       try {
         const snap = await getDoc(doc(db, 'super_admin_config', 'helpline'));
         if (snap.exists()) {
@@ -175,7 +176,7 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
               phone: c.phone || '',
               email: c.email || '',
               whatsappNumber: c.whatsappNumber || '',
-              serviceProviderTitle: c.serviceProviderTitle || 'Platform Service Provider & Super Admin',
+              serviceProviderTitle: c.serviceProviderTitle || 'Support & Billing Lead',
               customNote: c.customNote || '',
             });
           }
@@ -184,15 +185,9 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
         console.warn('Firestore load contact notice:', fsErr);
       }
 
-      // 2. Server API fallback with safe parsing
       const res = await fetch('/api/super-admin/contact');
       const text = await res.text();
-      let data: any = null;
-      try {
-        if (text && (text.startsWith('{') || text.startsWith('['))) {
-          data = JSON.parse(text);
-        }
-      } catch {}
+      const data = parseSafeJson(text);
 
       if (res.ok && data?.contact) {
         setContactData({
@@ -200,7 +195,7 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
           phone: data.contact.phone || '',
           email: data.contact.email || '',
           whatsappNumber: data.contact.whatsappNumber || '',
-          serviceProviderTitle: data.contact.serviceProviderTitle || 'Platform Service Provider & Super Admin',
+          serviceProviderTitle: data.contact.serviceProviderTitle || 'Support & Billing Lead',
           customNote: data.contact.customNote || '',
         });
       }
@@ -218,19 +213,17 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
         phone: contactData.phone.trim(),
         email: contactData.email.trim(),
         whatsappNumber: (contactData.whatsappNumber || contactData.phone).trim(),
-        serviceProviderTitle: (contactData.serviceProviderTitle || 'Platform Service Provider & Super Admin').trim(),
+        serviceProviderTitle: (contactData.serviceProviderTitle || 'Support & Billing Lead').trim(),
         customNote: contactData.customNote.trim(),
         updatedAt: new Date().toISOString(),
       };
 
-      // 1. Direct Cloud Firestore save for 100% resilient persistence
       try {
         await setDoc(doc(db, 'super_admin_config', 'helpline'), payload, { merge: true });
       } catch (fsErr) {
         console.warn('Firestore direct helpline save notice:', fsErr);
       }
 
-      // 2. Server API save with safe text parsing (prevents any unexpected token JSON errors)
       try {
         const res = await fetch('/api/super-admin/contact', {
           method: 'POST',
@@ -242,12 +235,7 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
         });
 
         const text = await res.text();
-        let data: any = null;
-        try {
-          if (text && (text.startsWith('{') || text.startsWith('['))) {
-            data = JSON.parse(text);
-          }
-        } catch {}
+        const data = parseSafeJson(text);
 
         if (res.ok && data?.success === false) {
           showToast(data.error || 'Failed to save contact details');
@@ -257,7 +245,7 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
         console.warn('Server contact update notice:', fetchErr);
       }
 
-      showToast('Helpline & Service Provider support details updated and saved successfully!');
+      showToast('Contact details saved successfully.');
     } catch (err: any) {
       showToast(err.message || 'Error saving contact details');
     } finally {
@@ -271,7 +259,6 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
     loadStats();
     loadContactData();
 
-    // Real-time synchronization across multiple devices via Cloud Firestore
     let unsubscribe: (() => void) | undefined;
     try {
       unsubscribe = onSnapshot(
@@ -298,7 +285,7 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
           }
         },
         (error) => {
-          console.warn('Real-time Firestore sync error in SuperAdmin:', error);
+          console.warn('Real-time Firestore sync error in Admin:', error);
         }
       );
     } catch (e) {
@@ -310,7 +297,6 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
     };
   }, [isAuthenticated]);
 
-  // Verify Super Admin PIN
   const handlePinSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setPinError(null);
@@ -325,12 +311,7 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
         body: JSON.stringify({ pin: clean }),
       });
       const text = await res.text();
-      let data: any = null;
-      try {
-        if (text && (text.startsWith('{') || text.startsWith('['))) {
-          data = JSON.parse(text);
-        }
-      } catch {}
+      const data = parseSafeJson(text);
 
       if (res.ok && data?.success) {
         setIsAuthenticated(true);
@@ -343,10 +324,9 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
         loadShops();
         loadStats();
       } else {
-        setPinError(data?.error || 'Incorrect Super Admin PIN.');
+        setPinError(data?.error || 'Incorrect Admin PIN.');
       }
-    } catch (err: any) {
-      // Local fallback for offline/preview
+    } catch {
       if (clean === '145214' || clean === 'PRINT145214') {
         setIsAuthenticated(true);
         setSessionPin(clean);
@@ -358,7 +338,7 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
         loadShops();
         loadStats();
       } else {
-        setPinError('Incorrect Super Admin PIN.');
+        setPinError('Incorrect Admin PIN.');
       }
     } finally {
       setVerifying(false);
@@ -381,10 +361,7 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
     try {
       const res = await fetch('/api/super-admin/shops');
       const text = await res.text();
-      let data: any = null;
-      try {
-        data = JSON.parse(text);
-      } catch {}
+      const data = parseSafeJson(text);
 
       if (res.ok && data?.success && Array.isArray(data.shops)) {
         const mapped = data.shops.map((s: ShopTenant) => {
@@ -411,35 +388,32 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
   const loadStats = async () => {
     try {
       const res = await fetch('/api/super-admin/stats');
-      if (res.ok) {
-        const data = await res.json();
-        if (data.success && data.stats) {
-          setStats(data.stats);
-        }
+      const text = await res.text();
+      const data = parseSafeJson(text);
+      if (res.ok && data?.success && data?.stats) {
+        setStats(data.stats);
       }
     } catch (e) {
-      console.warn('Error fetching super admin stats:', e);
+      console.warn('Error fetching admin stats:', e);
     }
   };
-
 
   const handleSeedOrders = async (shopSlug: string) => {
     try {
       const res = await fetch(`/api/super-admin/shops/${shopSlug}/seed-demo`, {
         method: 'POST',
       });
-      const data = await res.json();
-      if (res.ok && data.success) {
-        showToast(`Seeded ${data.jobs?.length || 3} demo orders into ${shopSlug}!`);
+      const text = await res.text();
+      const data = parseSafeJson(text);
+      if (res.ok && data?.success) {
+        showToast(`Added ${data.jobs?.length || 3} sample orders to ${shopSlug}.`);
         loadShops();
         loadStats();
       }
-    } catch (e) {
-      showToast('Error generating demo orders');
+    } catch {
+      showToast('Error generating sample orders.');
     }
   };
-
-  const [togglingShopSlug, setTogglingShopSlug] = useState<string | null>(null);
 
   const handleToggleShopStatus = async (
     shopSlug: string,
@@ -453,39 +427,34 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ status: targetStatus }),
       });
-      const data = await res.json();
-      if (res.ok && data.success && data.shop) {
+      const text = await res.text();
+      const data = parseSafeJson(text);
+      if (res.ok && data?.success && data?.shop) {
         setShops((prev) => prev.map((s) => (s.slug === shopSlug ? data.shop : s)));
-        const msg =
+        showToast(
           targetStatus === 'suspended'
-            ? `⛔ Service for "${shopName}" is now STOPPED. Owner will see "THE SUPER ADMIN HAS STOPPED YOUR SERVICE" upon login.`
-            : `✅ Service for "${shopName}" has been REACTIVATED successfully.`;
-        showToast(msg);
+            ? `"${shopName}" paused.`
+            : `"${shopName}" reactivated.`
+        );
         loadStats();
       } else {
-        showToast(data.error || 'Failed to toggle shop status');
+        showToast(data?.error || 'Failed to update store status');
       }
-    } catch (e: any) {
-      showToast('Network error toggling status');
+    } catch {
+      showToast('Network error updating status');
     } finally {
       setTogglingShopSlug(null);
     }
   };
 
   const handleDeleteShop = async (shopSlug: string, shopName: string) => {
-    if (
-      !window.confirm(
-        `Are you sure you want to delete "${shopName}" (${shopSlug})? This cannot be undone.`
-      )
-    ) {
+    if (!window.confirm(`Delete "${shopName}" (${shopSlug})? This cannot be undone.`)) {
       return;
     }
 
-    // Optimistically remove from state for snappy UI
     setShops((prev) => prev.filter((s) => s.slug !== shopSlug && s.id !== shopSlug));
 
     try {
-      // 1. Direct Firestore deletion
       try {
         const qSnap = await getDocs(query(collection(db, 'shops'), where('slug', '==', shopSlug)));
         for (const docSnap of qSnap.docs) {
@@ -495,21 +464,15 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
         console.warn('Firestore direct shop delete notice:', fsErr);
       }
 
-      // 2. Server API deletion
-      const res = await fetch(`/api/super-admin/shops/${encodeURIComponent(shopSlug)}`, {
+      await fetch(`/api/super-admin/shops/${encodeURIComponent(shopSlug)}`, {
         method: 'DELETE',
       });
-      const text = await res.text();
-      let data: any = null;
-      try {
-        data = JSON.parse(text);
-      } catch {}
 
-      showToast(`Shop "${shopName}" deleted`);
+      showToast(`Deleted "${shopName}".`);
       loadShops();
       loadStats();
-    } catch (e) {
-      showToast(`Shop "${shopName}" removed`);
+    } catch {
+      showToast(`Removed "${shopName}".`);
       loadShops();
       loadStats();
     }
@@ -518,9 +481,8 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
   const handleShopCreated = (newShop: ShopTenant) => {
     setShops((prev) => [newShop, ...prev]);
     setActiveDemoShop(newShop);
-    showToast(`🎉 Shop "${newShop.name}" system generated successfully!`);
+    showToast(`Store "${newShop.name}" created.`);
     loadStats();
-    // Open standee kit immediately for convenience
     setSelectedShopForStandee(newShop);
     setActiveTab('shops');
   };
@@ -533,30 +495,29 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
     showToast(`Saved updates for ${updatedShop.name}`);
   };
 
-  // Download Comprehensive Shop Performance & Audit Report in PDF format
   const handleDownloadReport = async (shop: ShopTenant) => {
     try {
       setDownloadingReportSlug(shop.slug);
-      showToast(`Generating audit report PDF for "${shop.name}"...`);
+      showToast(`Preparing PDF report for "${shop.name}"...`);
 
       const res = await fetch(`/api/super-admin/shops/${shop.slug}/report-data`);
-      const data = await res.json();
+      const text = await res.text();
+      const data = parseSafeJson(text);
 
-      if (!res.ok || !data.success) {
-        throw new Error(data.error || 'Failed to fetch report metrics');
+      if (!res.ok || !data?.success) {
+        throw new Error(data?.error || 'Failed to fetch report metrics');
       }
 
       await generateAndDownloadShopReportPdf(data.report);
-      showToast(`✅ Audit & Analysis PDF downloaded for "${shop.name}"!`);
+      showToast(`PDF report downloaded for "${shop.name}".`);
     } catch (err: any) {
       console.error('PDF Report error:', err);
-      showToast(`Error creating PDF: ${err.message || 'Check console'}`);
+      showToast(err.message || 'Error creating PDF report');
     } finally {
       setDownloadingReportSlug(null);
     }
   };
 
-  // Extend 7-Day Free Trial
   const handleExtendTrial = async (shopSlug: string, shopName: string, days = 7) => {
     try {
       setExtendingTrialSlug(shopSlug);
@@ -565,106 +526,198 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ days }),
       });
-      const data = await res.json();
-      if (res.ok && data.success) {
+      const text = await res.text();
+      const data = parseSafeJson(text);
+      if (res.ok && data?.success) {
         setShops((prev) => prev.map((s) => (s.slug === shopSlug ? data.shop : s)));
-        showToast(`✨ Extended 7-day trial for "${shopName}"! ${data.shop.daysLeftInTrial} days remaining.`);
+        showToast(`Extended trial for "${shopName}" (+${days} days).`);
       } else {
-        showToast(data.error || 'Failed to extend trial');
+        showToast(data?.error || 'Failed to extend trial');
       }
-    } catch (e: any) {
+    } catch {
       showToast('Error extending trial');
     } finally {
       setExtendingTrialSlug(null);
     }
   };
 
-  // Convert Trial to Permanent Commercial Subscription
-  const handleConvertPlan = async (shopSlug: string, shopName: string, plan = 'starter') => {
-    try {
-      setConvertingPlanSlug(shopSlug);
-      const res = await fetch(`/api/super-admin/shops/${shopSlug}/convert-plan`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ plan }),
-      });
-      const data = await res.json();
-      if (res.ok && data.success) {
-        setShops((prev) => prev.map((s) => (s.slug === shopSlug ? data.shop : s)));
-        showToast(`🚀 Upgraded "${shopName}" to full ${plan.toUpperCase()} plan!`);
-      } else {
-        showToast(data.error || 'Failed to upgrade plan');
-      }
-    } catch (e: any) {
-      showToast('Error upgrading plan');
-    } finally {
-      setConvertingPlanSlug(null);
-    }
+  const handleExportCsv = () => {
+    const headers = ['Store Name', 'Slug', 'Owner', 'Phone', 'Plan', 'Status', 'Trial Days Left', 'Owner PIN', 'UPI ID', 'Orders', 'Revenue'];
+    const escapeCell = (val: unknown) => {
+      const str = String(val ?? '');
+      return `"${str.replace(/"/g, '""')}"`;
+    };
+    const rows = filteredShops.map((shop) => {
+      const trialInfo = calculateTrialRemaining(shop);
+      const isTrialModel = Boolean(shop.isTrial || shop.plan === 'four_day_trial' || shop.plan === 'free_trial' || shop.status === 'trial');
+      return [
+        shop.name,
+        shop.slug,
+        shop.ownerName,
+        shop.phone,
+        shop.plan,
+        shop.status,
+        isTrialModel ? trialInfo.daysLeft : 'N/A',
+        shop.settings?.ownerPin || (shop as any).ownerPin || '',
+        shop.settings?.enableOnlinePayments && shop.settings?.upiId ? shop.settings.upiId : 'Cash Only',
+        shop.totalJobsCount ?? 0,
+        shop.totalRevenue ?? 0,
+      ]
+        .map(escapeCell)
+        .join(',');
+    });
+    const csv = [headers.join(','), ...rows].join('\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `copy-stores-${new Date().toISOString().slice(0, 10)}.csv`;
+    link.click();
+    URL.revokeObjectURL(url);
+    showToast(`Exported ${filteredShops.length} stores to CSV.`);
   };
 
-  // Filter shops by search and status
   const filteredShops = shops.filter((shop) => {
-    const isTrial = Boolean(shop.isTrial || shop.plan === 'free_trial' || shop.status === 'trial');
-    const matchesStatus =
-      statusFilter === 'all' ||
-      (statusFilter === 'trial' ? isTrial : shop.status === statusFilter);
+    const trialInfo = calculateTrialRemaining(shop);
+    const isTrial = Boolean(shop.isTrial || shop.plan === 'four_day_trial' || shop.plan === 'free_trial' || shop.status === 'trial');
 
-    const query = searchQuery.toLowerCase().trim();
+    let matchesStatus = true;
+    if (statusFilter === 'active') {
+      matchesStatus = shop.status === 'active' && !isTrial;
+    } else if (statusFilter === 'trial') {
+      matchesStatus = isTrial;
+    } else if (statusFilter === 'expiring') {
+      matchesStatus = isTrial && (trialInfo.isTrialExpired || trialInfo.daysLeft <= 2);
+    } else if (statusFilter === 'suspended') {
+      matchesStatus = shop.status === 'suspended';
+    }
+
+    const q = searchQuery.toLowerCase().trim();
     const matchesSearch =
-      !query ||
-      shop.name.toLowerCase().includes(query) ||
-      shop.slug.toLowerCase().includes(query) ||
-      shop.ownerName.toLowerCase().includes(query) ||
-      shop.phone.includes(query) ||
-      shop.address.toLowerCase().includes(query);
+      !q ||
+      shop.name.toLowerCase().includes(q) ||
+      shop.slug.toLowerCase().includes(q) ||
+      shop.ownerName.toLowerCase().includes(q) ||
+      shop.phone.includes(q) ||
+      shop.address.toLowerCase().includes(q);
     return matchesStatus && matchesSearch;
   });
 
-  // PIN AUTHENTICATION SCREEN
+  const paidPlansCount = shops.filter(
+    (s) => s.status !== 'suspended' && !s.isTrial && s.plan !== 'free_trial' && s.plan !== 'four_day_trial'
+  ).length;
+  const activeTrialsCount = shops.filter(
+    (s) => (s.isTrial || s.plan === 'free_trial' || s.plan === 'four_day_trial' || s.status === 'trial') && !s.isTrialExpired
+  ).length;
+  const expiredTrialsCount = shops.filter(
+    (s) => (s.isTrial || s.plan === 'free_trial' || s.plan === 'four_day_trial' || s.status === 'trial') && s.isTrialExpired
+  ).length;
+  const pausedShopsCount = shops.filter((s) => s.status === 'suspended').length;
+  const lifetimePlansCount = shops.filter(
+    (s) => s.status !== 'suspended' && !s.isTrial && s.plan !== 'free_trial' && s.plan !== 'four_day_trial' && !s.plan?.startsWith('monthly_')
+  ).length;
+  const monthlyPlansCount = shops.filter(
+    (s) => s.status !== 'suspended' && s.plan?.startsWith('monthly_')
+  ).length;
+
+  const renewalAttentionShops = shops
+    .map((s) => {
+      const trialInfo = calculateTrialRemaining(s);
+      const isTrial = Boolean(s.isTrial || s.plan === 'four_day_trial' || s.plan === 'free_trial' || s.status === 'trial');
+      return { shop: s, trialInfo, isTrial };
+    })
+    .filter(({ isTrial, trialInfo }) => isTrial && (trialInfo.isTrialExpired || trialInfo.daysLeft <= 3))
+    .sort((a, b) => Number(b.trialInfo.isTrialExpired) - Number(a.trialInfo.isTrialExpired) || a.trialInfo.daysLeft - b.trialInfo.daysLeft);
+
+  const topStores = [...shops]
+    .sort((a, b) => (b.totalRevenue ?? 0) - (a.totalRevenue ?? 0) || (b.totalJobsCount ?? 0) - (a.totalJobsCount ?? 0))
+    .slice(0, 6);
+
+  const handleCopyOwnerKit = (shop: ShopTenant) => {
+    const ownerPin = shop.settings?.ownerPin || (shop as any).ownerPin || '—';
+    const customerUrl = `${baseUrl}/?shop=${encodeURIComponent(shop.slug)}`;
+    const ownerUrl = `${baseUrl}/?shop=${encodeURIComponent(shop.slug)}&mode=owner`;
+    const kit = [
+      `Welcome to ${shop.name}!`,
+      ``,
+      `Customer Print Link: ${customerUrl}`,
+      `Owner Counter Panel: ${ownerUrl}`,
+      `Owner PIN: ${ownerPin}`,
+      ``,
+      `Support: ${contactData.phone || '+91 98765 00111'}`,
+    ].join('\n');
+    handleCopy(kit, `kit-${shop.id}`);
+    showToast(`Copied onboarding kit for "${shop.name}".`);
+  };
+
+  const getWhatsAppRenewalUrl = (shop: ShopTenant, daysLeft: number, isExpired: boolean) => {
+    const digits = (shop.phone || '').replace(/\D/g, '');
+    if (digits.length < 8) return null;
+    const phone = digits.length === 10 ? `91${digits}` : digits;
+    const statusText = isExpired
+      ? 'your free trial has expired'
+      : `your free trial ends in ${daysLeft} day${daysLeft === 1 ? '' : 's'}`;
+    const text = `Hello ${shop.ownerName || 'Partner'}, friendly reminder for ${shop.name}: ${statusText}. Reply here to upgrade to a Monthly or Lifetime plan without any downtime!`;
+    return `https://wa.me/${phone}?text=${encodeURIComponent(text)}`;
+  };
+
+  const formatPlanLabel = (shop: ShopTenant) => {
+    const trialInfo = calculateTrialRemaining(shop);
+    const isTrialModel = Boolean(shop.isTrial || shop.plan === 'four_day_trial' || shop.plan === 'free_trial' || shop.status === 'trial');
+    if (isTrialModel) {
+      if (trialInfo.isTrialExpired) return { label: 'Trial Expired', tone: 'rose' as const };
+      return {
+        label: `${shop.plan === 'four_day_trial' ? '4D Trial' : '7D Trial'} · ${trialInfo.daysLeft}d left`,
+        tone: trialInfo.daysLeft <= 2 ? ('amber' as const) : ('indigo' as const),
+      };
+    }
+    if (shop.plan?.startsWith('monthly_')) {
+      return { label: `Monthly ${shop.plan.replace('monthly_', '').toUpperCase()}`, tone: 'indigo' as const };
+    }
+    return { label: `Lifetime ${(shop.plan || 'Starter').toUpperCase()}`, tone: 'emerald' as const };
+  };
+
   if (!isAuthenticated) {
     return (
-      <div className="min-h-[80vh] flex items-center justify-center p-4">
-        <div className="max-w-md w-full bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 shadow-2xl p-6 sm:p-8 text-center transition-colors">
-          <div className="w-16 h-16 rounded-3xl bg-gradient-to-tr from-violet-950 via-purple-900 to-indigo-700 text-white flex items-center justify-center mx-auto mb-4 shadow-xl shadow-purple-950/20">
-            <ShieldCheck className="w-8 h-8 text-amber-300" />
+      <div className="min-h-[78vh] flex items-center justify-center p-4">
+        <div className="max-w-sm w-full bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm p-6 sm:p-8 text-center">
+          <div className="w-12 h-12 rounded-xl bg-slate-900 dark:bg-indigo-600 text-white flex items-center justify-center mx-auto mb-4">
+            <ShieldCheck className="w-6 h-6" />
           </div>
 
-          <h2 className="text-xl font-black tracking-tight text-slate-900 dark:text-slate-100">
-            Super Admin Control Center
+          <h2 className="text-lg font-bold tracking-tight text-slate-900 dark:text-slate-100">
+            Admin Console
           </h2>
-          <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 font-medium">
-            Multi-Tenant SaaS Management &amp; Stationery Fleet Provisioning
+          <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+            Enter your Admin PIN to manage stores and plans.
           </p>
 
           <form onSubmit={handlePinSubmit} className="mt-6 space-y-4">
             {pinError && (
-              <div className="p-3 bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-850 rounded-2xl flex items-center space-x-2 text-xs text-rose-700 dark:text-rose-300 font-bold text-left">
+              <div className="p-3 bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800 rounded-xl flex items-center space-x-2 text-xs text-rose-700 dark:text-rose-300 font-semibold text-left">
                 <AlertCircle className="w-4 h-4 shrink-0" />
                 <span>{pinError}</span>
               </div>
             )}
 
             <div>
-              <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1 text-left">
-                Master Super Admin PIN
-              </label>
               <input
                 type="password"
                 required
-                placeholder="Enter Super Admin PIN"
+                placeholder="Enter PIN"
                 value={pinInput}
                 onChange={(e) => setPinInput(e.target.value)}
-                className="w-full px-4 py-3 text-center text-lg font-mono font-bold tracking-widest border border-slate-200 dark:border-slate-700 rounded-2xl bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-slate-100 focus:bg-white dark:focus:bg-slate-900 focus:ring-2 focus:ring-purple-600 outline-none transition-all"
+                className="w-full px-4 py-3 text-center text-base font-mono font-bold tracking-widest border border-slate-200 dark:border-slate-700 rounded-xl bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-slate-100 focus:bg-white dark:focus:bg-slate-900 focus:ring-2 focus:ring-indigo-600 outline-none"
               />
             </div>
 
             <button
               type="submit"
               disabled={verifying || !pinInput}
-              className="w-full py-3 bg-purple-900 hover:bg-purple-800 dark:bg-purple-700 dark:hover:bg-purple-600 disabled:opacity-50 text-white text-xs font-black rounded-2xl shadow-lg shadow-purple-900/20 transition-all cursor-pointer flex items-center justify-center space-x-2"
+              className="w-full py-2.5 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-xs font-bold rounded-xl transition-colors cursor-pointer flex items-center justify-center space-x-2"
             >
-              <KeyRound className="w-4 h-4 text-amber-300" />
-              <span>{verifying ? 'Authenticating...' : 'Unlock Super Admin Panel'}</span>
+              <KeyRound className="w-4 h-4" />
+              <span>{verifying ? 'Verifying...' : 'Unlock Console'}</span>
             </button>
           </form>
         </div>
@@ -672,69 +725,140 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
     );
   }
 
-  // MAIN SUPER ADMIN SUITE
+  const navItems: {
+    id: SuperAdminTab;
+    label: string;
+    icon: React.ReactNode;
+    badge?: string | number;
+    badgeTone?: 'default' | 'alert' | 'live';
+  }[] = [
+    { id: 'shops', label: 'Stores', icon: <Store className="w-4 h-4 shrink-0" />, badge: shops.length },
+    {
+      id: 'analytics',
+      label: 'Analytics & Renewals',
+      icon: <BarChart3 className="w-4 h-4 shrink-0" />,
+      badge: renewalAttentionShops.length > 0 ? renewalAttentionShops.length : undefined,
+      badgeTone: renewalAttentionShops.length > 0 ? 'alert' : 'default',
+    },
+    { id: 'generate', label: 'New Store', icon: <Plus className="w-4 h-4 shrink-0" /> },
+    { id: 'demo', label: 'Live Demo', icon: <Play className="w-4 h-4 shrink-0" /> },
+    {
+      id: 'demo_sandbox',
+      label: 'Sandbox',
+      icon: <Zap className="w-4 h-4 shrink-0" />,
+      badge: isDemoMode ? 'ON' : undefined,
+      badgeTone: isDemoMode ? 'live' : 'default',
+    },
+    { id: 'helpline', label: 'Contact Details', icon: <Headphones className="w-4 h-4 shrink-0" /> },
+  ];
+
+  const activeTitleMap: Record<SuperAdminTab, string> = {
+    shops: 'Stores & Subscriptions',
+    generate: 'Create Store',
+    demo: 'Live Store Simulator',
+    demo_sandbox: 'Demo Sandbox',
+    helpline: 'Support Contact Details',
+    standee: 'Counter Standee',
+    analytics: 'Platform Analytics & Renewals',
+  };
+
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 space-y-6">
-      {/* Notification Toast */}
+    <div className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 py-5">
       {notification && (
-        <div className="fixed top-20 right-6 z-50 p-4 bg-slate-900 text-white rounded-2xl shadow-2xl flex items-center space-x-3 text-xs font-bold border border-slate-700 animate-in slide-in-from-top-2">
+        <div className="fixed top-20 right-6 z-50 px-4 py-3 bg-slate-900 dark:bg-slate-800 text-white rounded-xl shadow-lg flex items-center space-x-2.5 text-xs font-semibold border border-slate-700">
           <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
           <span>{notification}</span>
         </div>
       )}
 
-      {/* Top Header & Platform Statistics Banner */}
-      <div className="bg-gradient-to-r from-slate-950 via-purple-950 to-indigo-950 rounded-3xl p-6 sm:p-8 text-white shadow-2xl relative overflow-hidden">
-        <div className="relative z-10 flex flex-col md:flex-row md:items-center md:justify-between gap-6">
-          <div>
-            <div className="inline-flex items-center space-x-2 px-3 py-1 rounded-full bg-purple-500/20 text-purple-300 text-xs font-black border border-purple-400/30 mb-2">
-              <ShieldCheck className="w-3.5 h-3.5 text-amber-300" />
-              <span>SUPER ADMIN PLATFORM MANAGER</span>
+      <div className="flex flex-col lg:flex-row gap-6 items-start">
+        {/* Always-Open Filled Left Sidebar Navigation (Desktop) + Responsive Grid (Mobile/Tablet) */}
+        <aside className="w-full lg:w-64 shrink-0 bg-slate-900 dark:bg-slate-950 border border-slate-800 rounded-2xl p-3.5 lg:sticky lg:top-20 shadow-lg text-slate-200">
+          <div className="hidden lg:flex items-center space-x-3 px-2.5 py-2.5 mb-3 border-b border-slate-800">
+            <div className="w-9 h-9 rounded-xl bg-indigo-600 dark:bg-yellow-400 text-white dark:text-slate-950 flex items-center justify-center shrink-0 shadow-xs">
+              <ShieldCheck className="w-4.5 h-4.5" />
             </div>
-            <h1 className="text-2xl sm:text-3xl font-black tracking-tight">
-              Stationery & Print Shop SaaS Fleet
-            </h1>
-            <p className="text-xs sm:text-sm text-slate-300 mt-1 max-w-xl font-medium">
-              Generate independent self-service printing systems for Xerox & stationery shops,
-              configure custom pricing & UPI payment QR codes, deliver acrylic counter standees, and
-              pitch live with the working demo.
-            </p>
+            <div className="min-w-0">
+              <p className="text-sm font-extrabold text-white leading-tight truncate">COPY Admin</p>
+              <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 mt-0.5">
+                Operations Console
+              </p>
+            </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-3">
-            {/* Demo Mode Toggle Switch */}
-            <div
-              className={`flex items-center space-x-3 px-4 py-2 rounded-2xl border transition-all ${
-                isDemoMode
-                  ? 'bg-emerald-500/20 border-emerald-400/50 shadow-lg shadow-emerald-500/20 ring-1 ring-emerald-400/30'
-                  : 'bg-white/10 border-white/15'
-              }`}
-            >
-              <div className="flex flex-col text-left">
-                <div className="flex items-center space-x-1.5">
-                  <Sparkles className={`w-3.5 h-3.5 ${isDemoMode ? 'text-amber-300 animate-pulse' : 'text-slate-400'}`} />
-                  <span className={`text-xs font-black uppercase tracking-wider ${isDemoMode ? 'text-emerald-300' : 'text-white'}`}>
-                    Demo Mode
+          <nav
+            aria-label="Super Admin Navigation"
+            className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-1 gap-1.5"
+          >
+            {navItems.map((item) => {
+              const isActive = activeTab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => {
+                    setActiveTab(item.id);
+                    if (item.id === 'demo' && !activeDemoShop && shops.length > 0) {
+                      setActiveDemoShop(shops[0]);
+                    }
+                    if (item.id === 'helpline') {
+                      loadContactData();
+                    }
+                  }}
+                  className={`group flex items-center justify-between px-3 py-2.5 rounded-xl text-left text-xs font-bold transition-all cursor-pointer border ${
+                    isActive
+                      ? 'bg-indigo-600 dark:bg-yellow-400 text-white dark:text-slate-950 border-indigo-500 dark:border-yellow-300 shadow-sm'
+                      : 'text-slate-300 hover:bg-slate-800 hover:text-white border-transparent'
+                  }`}
+                >
+                  <span className="flex items-center space-x-2.5 min-w-0">
+                    <span
+                      className={
+                        isActive
+                          ? 'text-white dark:text-slate-950'
+                          : 'text-slate-400 group-hover:text-indigo-300 dark:group-hover:text-yellow-400'
+                      }
+                    >
+                      {item.icon}
+                    </span>
+                    <span className="truncate">{item.label}</span>
                   </span>
-                </div>
-                <span className="text-[10px] text-slate-300 font-medium">
-                  {isDemoMode ? 'Simulating Dummy Shop' : 'Live Fleet Production'}
-                </span>
-              </div>
+                  {item.badge !== undefined && (
+                    <span
+                      className={`ml-1.5 px-1.5 py-0.5 text-[10px] font-mono tabular-nums font-extrabold rounded-md shrink-0 ${
+                        isActive
+                          ? 'bg-white/20 dark:bg-slate-950/20 text-white dark:text-slate-950'
+                          : item.badgeTone === 'alert'
+                          ? 'bg-rose-500/25 text-rose-200 border border-rose-500/40'
+                          : item.badgeTone === 'live'
+                          ? 'bg-emerald-500/25 text-emerald-200 border border-emerald-500/40'
+                          : 'bg-slate-800 text-slate-300 border border-slate-700'
+                      }`}
+                    >
+                      {item.badge}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </nav>
 
+          {/* Sandbox Toggle & Session Controls inside Desktop Sidebar */}
+          <div className="hidden lg:block mt-4 pt-3.5 border-t border-slate-800 space-y-2">
+            <div className="flex items-center justify-between px-3 py-2.5 rounded-xl bg-slate-800/80 border border-slate-700/80">
+              <span className="text-[11px] font-semibold text-slate-200">Sandbox Mode</span>
               <button
                 type="button"
                 role="switch"
                 aria-checked={isDemoMode}
                 onClick={() => handleToggleDemoMode(!isDemoMode)}
-                className={`relative inline-flex h-6 w-12 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${
-                  isDemoMode ? 'bg-emerald-500 shadow-sm' : 'bg-slate-700 hover:bg-slate-600'
+                className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full transition-colors ${
+                  isDemoMode ? 'bg-emerald-500' : 'bg-slate-600'
                 }`}
-                title={isDemoMode ? 'Turn Demo Mode OFF' : 'Turn Demo Mode ON'}
               >
                 <span
-                  className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow-md ring-0 transition duration-200 ease-in-out ${
-                    isDemoMode ? 'translate-x-6' : 'translate-x-0'
+                  className={`pointer-events-none inline-block h-4 w-4 mt-0.5 transform rounded-full bg-white shadow-xs transition ${
+                    isDemoMode ? 'translate-x-4.5' : 'translate-x-0.5'
                   }`}
                 />
               </button>
@@ -742,968 +866,1189 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
 
             <button
               type="button"
-              onClick={() => setActiveTab('generate')}
-              className="flex items-center space-x-2 px-5 py-3 bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500 text-white text-xs font-black rounded-2xl shadow-lg shadow-purple-600/30 transition-all cursor-pointer"
-            >
-              <Plus className="w-4 h-4 text-amber-300" />
-              <span>Generate New Shop System</span>
-            </button>
-
-            <button
-              type="button"
               onClick={() => setIsResetDataModalOpen(true)}
-              className="flex items-center space-x-2 px-4 py-3 bg-rose-600/90 hover:bg-rose-600 text-white text-xs font-black rounded-2xl border border-rose-500/40 shadow-lg shadow-rose-900/30 transition-all cursor-pointer"
-              title="Reset test orders or tasks before approaching real shops"
+              className="w-full flex items-center space-x-2 px-3 py-2 rounded-xl text-xs font-semibold text-rose-300 hover:bg-rose-500/15 border border-transparent hover:border-rose-500/30 transition-colors cursor-pointer"
             >
-              <RotateCcw className="w-4 h-4 text-rose-200" />
-              <span>Reset Test Data</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                loadShops();
-                loadStats();
-              }}
-              className="p-3 bg-white/10 hover:bg-white/20 text-white rounded-2xl transition-colors cursor-pointer"
-              title="Refresh Fleet Data"
-            >
-              <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span>Reset Data</span>
             </button>
 
             <button
               type="button"
               onClick={handleSuperAdminLogout}
-              className="flex items-center space-x-1.5 px-3.5 py-3 bg-white/10 hover:bg-rose-600/80 text-white rounded-2xl transition-colors cursor-pointer text-xs font-bold"
-              title="Log Out Super Admin"
+              className="w-full flex items-center space-x-2 px-3 py-2 rounded-xl text-xs font-semibold text-slate-300 hover:bg-slate-800 hover:text-white transition-colors cursor-pointer"
             >
-              <Power className="w-4 h-4 text-rose-300" />
-              <span>Log Out</span>
+              <Power className="w-3.5 h-3.5" />
+              <span>Sign Out</span>
             </button>
           </div>
-        </div>
+        </aside>
 
-        {/* Global Statistics Cards Bar */}
-        <div className="relative z-10 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 mt-6 pt-6 border-t border-white/10">
-          <div className="bg-white/5 p-3 rounded-2xl border border-white/10">
-            <p className="text-[10px] uppercase font-bold text-slate-400">Total Customer Shops</p>
-            <p className="text-xl sm:text-2xl font-black text-white mt-0.5">
-              {stats?.totalShops ?? shops.length}
-            </p>
-            <p className="text-[10px] text-emerald-400 font-bold mt-0.5">
-              {stats?.activeShops ?? shops.filter((s) => s.status === 'active').length} Active Commercial
-            </p>
-          </div>
-
-          <div className="bg-white/5 p-3 rounded-2xl border border-white/10">
-            <p className="text-[10px] uppercase font-bold text-slate-400">7-Day Free Trials</p>
-            <p className="text-xl sm:text-2xl font-black text-amber-400 mt-0.5">
-              {shops.filter((s) => (s.isTrial || s.plan === 'free_trial' || s.status === 'trial') && !s.isTrialExpired).length}
-            </p>
-            <p className="text-[10px] text-slate-300 font-medium mt-0.5">
-              {shops.filter((s) => (s.isTrial || s.plan === 'free_trial' || s.status === 'trial') && s.isTrialExpired).length} Expired • Auto-paused
-            </p>
-          </div>
-
-          <div className="bg-white/5 p-3 rounded-2xl border border-white/10">
-            <p className="text-[10px] uppercase font-bold text-slate-400">Total Print Orders</p>
-            <p className="text-xl sm:text-2xl font-black text-white mt-0.5">
-              {stats?.totalJobs ?? 0}
-            </p>
-            <p className="text-[10px] text-slate-400 font-medium mt-0.5">Across all shops</p>
-          </div>
-
-          <div className="bg-white/5 p-3 rounded-2xl border border-white/10">
-            <p className="text-[10px] uppercase font-bold text-slate-400">Total Platform Turnover</p>
-            <p className="text-xl sm:text-2xl font-black text-emerald-400 mt-0.5">
-              ₹{stats?.totalRevenue ?? 0}
-            </p>
-            <p className="text-[10px] text-slate-400 font-medium mt-0.5">Gross document volume</p>
-          </div>
-
-          <div className="bg-white/5 p-3 rounded-2xl border border-white/10">
-            <p className="text-[10px] uppercase font-bold text-slate-400">Online UPI Adoption</p>
-            <p className="text-xl sm:text-2xl font-black text-sky-300 mt-0.5">
-              {shops.filter((s) => s.settings.enableOnlinePayments && s.settings.upiId).length} /{' '}
-              {shops.length}
-            </p>
-            <p className="text-[10px] text-slate-400 font-medium mt-0.5">Direct UPI QR enabled</p>
-          </div>
-        </div>
-      </div>
-
-      {/* Administrative Security & Real Database Persistence Banner */}
-      <div className="flex flex-wrap items-center justify-between gap-3 p-3.5 bg-slate-100/90 dark:bg-slate-800/80 rounded-2xl border border-slate-200 dark:border-slate-700 text-xs transition-colors">
-        <div className="flex flex-wrap items-center gap-3">
-          <div className="flex items-center space-x-1.5 font-bold text-slate-800 dark:text-slate-200">
-            <Database className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
-            <span>Persistent Database:</span>
-          </div>
-          <span className="text-slate-600 dark:text-slate-300 font-medium">
-            Cloud Firestore: <strong className="text-emerald-700 dark:text-emerald-400 font-bold">100% Persistent across publishes &amp; studio updates</strong>
-          </span>
-        </div>
-        <div className="flex items-center gap-3">
-          <button
-            type="button"
-            onClick={() => setIsResetDataModalOpen(true)}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-[11px] font-bold text-rose-700 dark:text-rose-300 bg-rose-100 dark:bg-rose-950/60 hover:bg-rose-200 dark:hover:bg-rose-900/60 rounded-xl transition cursor-pointer border border-rose-200 dark:border-rose-800"
-          >
-            <RotateCcw className="w-3.5 h-3.5" />
-            <span>Reset Testing Orders / Tasks</span>
-          </button>
-          <span className="text-[11px] text-slate-500 dark:text-slate-400 font-medium hidden sm:inline">
-            🔒 Shop owners log in with assigned PIN.
-          </span>
-        </div>
-      </div>
-
-      {/* Navigation Tabs */}
-      <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 dark:border-slate-800 pb-3">
-        <button
-          type="button"
-          onClick={() => setActiveTab('shops')}
-          className={`flex items-center space-x-2 px-4 py-2.5 rounded-2xl text-xs font-bold transition-all cursor-pointer ${
-            activeTab === 'shops'
-              ? 'bg-slate-950 dark:bg-yellow-400 text-white dark:text-slate-950 shadow-sm'
-              : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700'
-          }`}
-        >
-          <Store className="w-4 h-4" />
-          <span>Customer Shops Fleet ({shops.length})</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setActiveTab('generate')}
-          className={`flex items-center space-x-2 px-4 py-2.5 rounded-2xl text-xs font-bold transition-all cursor-pointer ${
-            activeTab === 'generate'
-              ? 'bg-slate-950 dark:bg-yellow-400 text-white dark:text-slate-950 shadow-sm'
-              : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700'
-          }`}
-        >
-          <Sparkles className="w-4 h-4 text-purple-600 dark:text-purple-400" />
-          <span>Generate New Shop System</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => {
-            setActiveTab('demo');
-            if (!activeDemoShop && shops.length > 0) setActiveDemoShop(shops[0]);
-          }}
-          className={`flex items-center space-x-2 px-4 py-2.5 rounded-2xl text-xs font-bold transition-all cursor-pointer ${
-            activeTab === 'demo'
-              ? 'bg-slate-950 dark:bg-yellow-400 text-white dark:text-slate-950 shadow-sm'
-              : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700'
-          }`}
-        >
-          <Play className="w-4 h-4 text-emerald-600 dark:text-emerald-400 fill-current" />
-          <span>Interactive Live Demo Showcase</span>
-        </button>
-
-        {/* Demo Mode Sandbox Tab */}
-        <button
-          type="button"
-          onClick={() => setActiveTab('demo_sandbox')}
-          className={`flex items-center space-x-2 px-4 py-2.5 rounded-2xl text-xs font-bold transition-all cursor-pointer ${
-            activeTab === 'demo_sandbox'
-              ? 'bg-gradient-to-r from-emerald-600 to-teal-700 text-white shadow-md ring-2 ring-emerald-400/40'
-              : isDemoMode
-              ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 hover:bg-emerald-100 border border-emerald-300 dark:border-emerald-800 font-black'
-              : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700'
-          }`}
-        >
-          <Zap className={`w-4 h-4 ${isDemoMode ? 'text-amber-400 fill-current' : 'text-emerald-600 dark:text-emerald-400'}`} />
-          <span>Demo Sandbox (Dummy Shop)</span>
-          {isDemoMode && (
-            <span className="bg-emerald-500 text-white text-[9px] uppercase tracking-wider px-1.5 py-0.5 rounded-full font-black animate-pulse">
-              Live
-            </span>
-          )}
-        </button>
-
-        {/* Helpline & Support Desk Tab */}
-        <button
-          type="button"
-          onClick={() => {
-            setActiveTab('helpline');
-            loadContactData();
-          }}
-          className={`flex items-center space-x-2 px-4 py-2.5 rounded-2xl text-xs font-bold transition-all cursor-pointer ${
-            activeTab === 'helpline'
-              ? 'bg-slate-950 dark:bg-yellow-400 text-white dark:text-slate-950 shadow-sm'
-              : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700'
-          }`}
-        >
-          <Headphones className="w-4 h-4 text-sky-500" />
-          <span>Helpline & Support Desk</span>
-        </button>
-      </div>
-
-      {/* Demo Mode Active Notification Banner */}
-      {isDemoMode && (
-        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 p-4 bg-gradient-to-r from-emerald-950 to-slate-900 rounded-3xl border border-emerald-500/40 shadow-lg text-white">
-          <div className="flex items-start sm:items-center space-x-3">
-            <div className="w-9 h-9 rounded-2xl bg-emerald-500/20 border border-emerald-400/40 flex items-center justify-center shrink-0">
-              <Sparkles className="w-5 h-5 text-amber-300" />
-            </div>
+        {/* Main Workspace */}
+        <div className="flex-1 min-w-0 w-full space-y-5">
+          {/* Top Console Header */}
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl px-5 py-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
             <div>
-              <div className="flex items-center space-x-2">
-                <h4 className="text-xs sm:text-sm font-black text-emerald-300">
-                  Demo Mode Simulation Active
-                </h4>
-                <span className="text-[10px] bg-emerald-500/30 text-emerald-200 px-2 py-0.5 rounded-full font-mono font-bold">
-                  Apex Digital Prints
-                </span>
-              </div>
-              <p className="text-[11px] text-slate-300 mt-0.5">
-                Simulating live orders, dynamic queues, and sample financials in an isolated sandbox. Real customer shops remain untouched.
+              <h1 className="text-lg sm:text-xl font-bold tracking-tight text-slate-900 dark:text-slate-100">
+                {activeTitleMap[activeTab]}
+              </h1>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                Manage stores, subscription plans, standee QR kits, and support contacts.
               </p>
             </div>
-          </div>
 
-          <div className="flex items-center space-x-2 shrink-0">
-            {activeTab !== 'demo_sandbox' && (
+            <div className="flex flex-wrap items-center gap-2">
+              {activeTab === 'shops' && filteredShops.length > 0 && (
+                <button
+                  type="button"
+                  onClick={handleExportCsv}
+                  className="inline-flex items-center space-x-1.5 px-3 py-2 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 text-xs font-semibold rounded-xl transition-colors cursor-pointer"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>Export CSV</span>
+                </button>
+              )}
+
               <button
                 type="button"
-                onClick={() => setActiveTab('demo_sandbox')}
-                className="px-3.5 py-2 bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-black rounded-xl transition-all cursor-pointer flex items-center space-x-1.5"
+                onClick={() => {
+                  loadShops();
+                  loadStats();
+                }}
+                className="p-2 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 rounded-xl transition-colors cursor-pointer"
+                title="Refresh"
               >
-                <Zap className="w-3.5 h-3.5" />
-                <span>Open Sandbox Desk</span>
+                <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
               </button>
-            )}
-            <button
-              type="button"
-              onClick={() => handleToggleDemoMode(false)}
-              className="px-3 py-2 bg-white/10 hover:bg-white/20 text-slate-300 hover:text-white text-xs font-bold rounded-xl transition-colors cursor-pointer"
-            >
-              Exit Demo Mode
-            </button>
-          </div>
-        </div>
-      )}
 
-      {/* TAB 1: SHOPS FLEET DIRECTORY */}
-      {activeTab === 'shops' && (
-        <div className="space-y-4">
-          {/* Filter Bar */}
-          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 bg-white dark:bg-slate-900 p-3 sm:p-4 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-2xs transition-colors">
-            <div className="relative flex-1 max-w-md">
-              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-              <input
-                type="text"
-                placeholder="Search shops by name, slug, owner, phone, or location..."
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                className="w-full pl-9 pr-4 py-2 text-xs border border-slate-200 dark:border-slate-700 rounded-xl bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder-slate-400 focus:bg-white dark:focus:bg-slate-900 focus:ring-2 focus:ring-purple-600 outline-none transition-colors"
-              />
-            </div>
-
-            <div className="flex items-center space-x-2">
-              <label className="text-xs font-bold text-slate-500 dark:text-slate-400">Status:</label>
-              <select
-                value={statusFilter}
-                onChange={(e) => setStatusFilter(e.target.value as any)}
-                className="px-3 py-2 text-xs font-bold border border-slate-200 dark:border-slate-700 rounded-xl bg-slate-50 dark:bg-slate-800 text-slate-800 dark:text-slate-200 focus:bg-white dark:focus:bg-slate-900 outline-none cursor-pointer transition-colors"
+              <button
+                type="button"
+                onClick={() => setIsResetDataModalOpen(true)}
+                className="lg:hidden inline-flex items-center space-x-1.5 px-3 py-2 bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800 text-xs font-semibold rounded-xl cursor-pointer"
               >
-                <option value="all">All Status ({shops.length})</option>
-                <option value="active">Active Only</option>
-                <option value="trial">Trial Only</option>
-                <option value="suspended">Suspended</option>
-              </select>
-            </div>
-          </div>
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>Reset</span>
+              </button>
 
-          {/* Shops Grid */}
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-            {filteredShops.map((shop) => {
-              const trialInfo = calculateTrialRemaining(shop);
-              const isTrialModel = Boolean(shop.isTrial || shop.plan === 'four_day_trial' || shop.plan === 'free_trial' || shop.status === 'trial');
-              const customerLink = `${baseUrl}/?shop=${shop.slug}`;
-              const ownerDeskLink = `${baseUrl}/?shop=${shop.slug}&mode=owner`;
+              <button
+                type="button"
+                onClick={handleSuperAdminLogout}
+                className="lg:hidden inline-flex items-center space-x-1.5 px-3 py-2 bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 text-xs font-semibold rounded-xl cursor-pointer"
+              >
+                <Power className="w-3.5 h-3.5" />
+                <span>Sign Out</span>
+              </button>
 
-              return (
-                <div
-                  key={shop.id}
-                  className={`rounded-3xl border shadow-xs hover:shadow-md transition-all p-5 flex flex-col justify-between ${
-                    shop.status === 'suspended'
-                      ? 'bg-rose-50/30 dark:bg-rose-950/20 border-rose-300 dark:border-rose-800 ring-2 ring-rose-200/50 dark:ring-rose-900/40'
-                      : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800'
-                  }`}
-                >
-                  <div>
-                    {/* Top Row: Title & Badges */}
-                    <div className="flex items-start justify-between gap-2 mb-3">
-                      <div>
-                        <div className="flex items-center space-x-2">
-                          <h3 className="text-base font-black text-slate-900 dark:text-slate-100 tracking-tight">
-                            {shop.name}
-                          </h3>
-                        </div>
-                        <span className="inline-block px-2 py-0.5 rounded-md text-[10px] font-mono font-bold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700 mt-1">
-                          /{shop.slug}
-                        </span>
-                      </div>
-
-                      {shop.status === 'suspended' ? (
-                        <span className="px-2 py-0.5 rounded-full text-[10px] font-black tracking-wider uppercase shrink-0 bg-rose-100 dark:bg-rose-950/60 text-rose-800 dark:text-rose-300 border border-rose-300 dark:border-rose-800 animate-pulse">
-                          ⛔ SERVICE STOPPED
-                        </span>
-                      ) : isTrialModel ? (
-                        trialInfo.isTrialExpired ? (
-                          <span className="px-2 py-0.5 rounded-full text-[10px] font-black tracking-wider uppercase shrink-0 bg-rose-100 dark:bg-rose-950/60 text-rose-800 dark:text-rose-300 border border-rose-300 dark:border-rose-800 flex items-center space-x-1">
-                            <span className="w-1.5 h-1.5 rounded-full bg-rose-600 animate-ping mr-1" />
-                            {shop.plan === 'four_day_trial' ? '4-DAY PLAN EXPIRED' : 'TRIAL EXPIRED'} (0d Left)
-                          </span>
-                        ) : (
-                          <span className="px-2 py-0.5 rounded-full text-[10px] font-black tracking-wider uppercase shrink-0 bg-amber-50 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border border-amber-300 dark:border-amber-800 flex items-center space-x-1">
-                            <Clock className="w-3 h-3 text-amber-600 dark:text-amber-400 mr-1" />
-                            {shop.plan === 'four_day_trial' ? '4-DAY PLAN' : '7-DAY TRIAL'}: {trialInfo.daysLeft}D LEFT
-                          </span>
-                        )
-                      ) : shop.plan?.startsWith('monthly_') ? (
-                        <span className="px-2 py-0.5 rounded-full text-[10px] font-black tracking-wider uppercase shrink-0 bg-purple-50 dark:bg-purple-950/60 text-purple-700 dark:text-purple-300 border border-purple-200 dark:border-purple-800">
-                          MONTHLY {shop.plan.replace('monthly_', '').toUpperCase()}
-                        </span>
-                      ) : (
-                        <span className="px-2 py-0.5 rounded-full text-[10px] font-black tracking-wider uppercase shrink-0 bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-800">
-                          PERMANENT {shop.plan ? `(${shop.plan.toUpperCase()})` : ''}
-                        </span>
-                      )}
-                    </div>
-
-                    {/* Suspension Banner when Disabled */}
-                    {shop.status === 'suspended' && (
-                      <div className="p-2.5 rounded-2xl bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800 mb-3 flex items-center justify-between text-rose-900 dark:text-rose-200">
-                        <div className="flex items-center space-x-1.5">
-                          <AlertTriangle className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0" />
-                          <span className="text-[11px] font-black uppercase tracking-tight">
-                            Service Stopped by Super Admin
-                          </span>
-                        </div>
-                        <span className="text-[10px] font-extrabold font-mono bg-rose-200/80 dark:bg-rose-900/80 px-1.5 py-0.5 rounded text-rose-950 dark:text-rose-100">
-                          Desk Blocked
-                        </span>
-                      </div>
-                    )}
-
-                    <p className="text-xs text-slate-500 dark:text-slate-400 line-clamp-1 mb-3 font-medium">
-                      {shop.tagline || 'High-Speed Document Printing'}
-                    </p>
-
-                    {/* Owner & Contact */}
-                    <div className="space-y-1 text-xs text-slate-600 dark:text-slate-300 bg-slate-50 dark:bg-slate-800/80 p-3 rounded-2xl mb-3 border border-slate-100 dark:border-slate-700">
-                      <div className="flex items-center justify-between">
-                        <span className="font-bold text-slate-800 dark:text-slate-200">{shop.ownerName}</span>
-                        <span className="text-[11px] font-mono font-bold text-slate-700 dark:text-slate-300">
-                          {shop.phone}
-                        </span>
-                      </div>
-                      {shop.address && (
-                        <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">{shop.address}</p>
-                      )}
-                    </div>
-
-                    {/* Owner Desk Login PIN Row */}
-                    <div className="p-2.5 rounded-2xl bg-amber-50/80 dark:bg-amber-950/40 border border-amber-200/90 dark:border-amber-800/80 mb-3 flex items-center justify-between">
-                      <div className="flex items-center space-x-2">
-                        <KeyRound className="w-3.5 h-3.5 text-amber-700 dark:text-amber-400 shrink-0" />
-                        <div className="flex items-center space-x-1.5">
-                          <span className="text-[10px] uppercase font-extrabold tracking-wider text-amber-900 dark:text-amber-300">
-                            Owner PIN:
-                          </span>
-                          <span className="font-mono font-black text-xs text-amber-950 dark:text-amber-100 bg-white dark:bg-slate-900 px-2 py-0.5 rounded-md border border-amber-300 dark:border-amber-700">
-                            {shop.settings?.ownerPin || (shop as any).ownerPin || '—'}
-                          </span>
-                        </div>
-                      </div>
-
-                      <div className="flex items-center space-x-1.5">
-                        <span className="text-[9px] font-bold bg-indigo-50 dark:bg-slate-800 text-indigo-800 dark:text-yellow-400 border border-indigo-200 dark:border-slate-700 px-1.5 py-0.5 rounded-md">
-                          Assigned PIN
-                        </span>
-
-                        {(shop.settings?.ownerPin || (shop as any).ownerPin) && (
-                          <button
-                            type="button"
-                            onClick={() => handleCopy(shop.settings?.ownerPin || (shop as any).ownerPin, `pin-${shop.id}`)}
-                            className="p-1 rounded-md bg-white dark:bg-slate-800 hover:bg-amber-100 dark:hover:bg-slate-700 text-amber-800 dark:text-amber-300 border border-amber-300 dark:border-slate-600 cursor-pointer"
-                            title="Copy Owner PIN"
-                          >
-                            {copiedId === `pin-${shop.id}` ? (
-                              <Check className="w-3 h-3 text-emerald-600" />
-                            ) : (
-                              <Copy className="w-3 h-3" />
-                            )}
-                          </button>
-                        )}
-                      </div>
-                    </div>
-
-                    {/* Rates & Payment Status */}
-                    <div className="grid grid-cols-2 gap-2 text-[11px] mb-4">
-                      <div className="p-2 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
-                        <span className="text-[10px] text-slate-500 dark:text-slate-400 block uppercase font-bold">
-                          Rates
-                        </span>
-                        <span className="font-bold text-slate-900 dark:text-slate-100">
-                          B&amp;W {shop.settings.currency}{shop.settings.bwPricePerPage} • Color{' '}
-                          {shop.settings.currency}{shop.settings.colorPricePerPage}
-                        </span>
-                      </div>
-
-                      <div className="p-2 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-100 dark:border-emerald-800/80">
-                        <span className="text-[10px] text-emerald-700 dark:text-emerald-400 block uppercase font-bold">
-                          Online UPI
-                        </span>
-                        <span className="font-bold font-mono text-emerald-950 dark:text-emerald-200 truncate block">
-                          {shop.settings.enableOnlinePayments && shop.settings.upiId
-                            ? shop.settings.upiId
-                            : 'Cash Only'}
-                        </span>
-                      </div>
-                    </div>
-
-                    {/* Subscription & Plan System Management Block */}
-                    {isTrialModel ? (
-                      <div
-                        className={`p-3.5 rounded-2xl mb-3 border transition-all ${
-                          trialInfo.isTrialExpired
-                            ? 'bg-gradient-to-br from-rose-50 to-amber-50 dark:from-rose-950/40 dark:to-amber-950/30 border-rose-300 dark:border-rose-800 text-rose-950 dark:text-rose-200 shadow-xs'
-                            : 'bg-gradient-to-br from-indigo-50/80 to-purple-50/60 dark:from-indigo-950/50 dark:to-purple-950/40 border-indigo-200 dark:border-indigo-800 text-indigo-950 dark:text-indigo-200 shadow-xs'
-                        }`}
-                      >
-                        <div className="flex items-center justify-between mb-1.5">
-                          <div className="flex items-center space-x-1.5">
-                            <Clock
-                              className={`w-3.5 h-3.5 ${
-                                trialInfo.isTrialExpired ? 'text-rose-600 dark:text-rose-400' : 'text-indigo-600 dark:text-yellow-400'
-                              }`}
-                            />
-                            <span className="text-[11px] font-black uppercase tracking-tight">
-                              {shop.plan === 'four_day_trial' ? '4-Day Free Plan System' : '7-Day Free Trial System'}
-                            </span>
-                          </div>
-                          {trialInfo.isTrialExpired ? (
-                            <span className="text-[9px] font-black uppercase tracking-wider px-2 py-0.5 bg-rose-600 text-white rounded-full">
-                              Expired
-                            </span>
-                          ) : (
-                            <span className="text-[10px] font-mono font-extrabold text-indigo-700 dark:text-yellow-400 bg-white dark:bg-slate-800 px-2 py-0.5 rounded-md border border-indigo-200 dark:border-slate-700 shadow-2xs">
-                              {trialInfo.daysLeft} Days Left
-                            </span>
-                          )}
-                        </div>
-
-                        {trialInfo.isTrialExpired ? (
-                          <div className="bg-white/90 dark:bg-slate-900/90 p-2.5 rounded-xl border border-rose-200 dark:border-rose-800 text-[11px] text-rose-900 dark:text-rose-200 mb-2.5 leading-snug">
-                            <span className="font-bold block text-rose-950 dark:text-rose-100 mb-0.5">
-                              ⚠️ Auto-Expired: Desk Access Blocked
-                            </span>
-                            When shop owner logs in, screen displays:{' '}
-                            <span className="italic font-bold text-rose-950 dark:text-rose-100">
-                              {shop.plan === 'four_day_trial'
-                                ? '"Your four-day free plan has ended. Contact the super admin"'
-                                : '"Your free trial session is expire if you love the service contact with the admin"'}
-                            </span>
-                          </div>
-                        ) : (
-                          <div className="space-y-1 mb-2.5">
-                            <div className="flex items-center justify-between text-[10px] text-slate-600 dark:text-slate-300 font-bold">
-                              <span>Auto-expires after {shop.plan === 'four_day_trial' ? 4 : 7} days</span>
-                              <span>{Math.max(0, shop.daysLeftInTrial ?? (shop.plan === 'four_day_trial' ? 4 : 7))} days remaining</span>
-                            </div>
-                            <div className="w-full bg-slate-200/80 dark:bg-slate-700 h-2 rounded-full overflow-hidden">
-                              <div
-                                className="bg-gradient-to-r from-indigo-600 to-purple-600 dark:from-yellow-400 dark:to-amber-500 h-full rounded-full transition-all duration-500"
-                                style={{
-                                  width: `${Math.min(
-                                    100,
-                                    Math.max(8, (((shop.plan === 'four_day_trial' ? 4 : 7) - (shop.daysLeftInTrial ?? (shop.plan === 'four_day_trial' ? 4 : 7))) / (shop.plan === 'four_day_trial' ? 4 : 7)) * 100)
-                                  )}%`,
-                                }}
-                              />
-                            </div>
-                          </div>
-                        )}
-
-                        {/* Super Admin Quick Subscription Controls */}
-                        <div className="grid grid-cols-2 gap-1.5 pt-1">
-                          <button
-                            type="button"
-                            onClick={() => handleExtendTrial(shop.slug, shop.name, shop.plan === 'four_day_trial' ? 4 : 7)}
-                            disabled={extendingTrialSlug === shop.slug}
-                            className="flex items-center justify-center space-x-1 py-1.5 px-2 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-indigo-800 dark:text-yellow-400 text-[10px] font-extrabold rounded-lg border border-indigo-200 dark:border-slate-700 shadow-2xs transition-all cursor-pointer disabled:opacity-50"
-                            title={`Add extra days to this shop's trial session`}
-                          >
-                            <Hourglass
-                              className={`w-3 h-3 text-indigo-600 dark:text-yellow-400 ${
-                                extendingTrialSlug === shop.slug ? 'animate-spin' : ''
-                              }`}
-                            />
-                            <span>
-                              {extendingTrialSlug === shop.slug ? 'Extending...' : `+${shop.plan === 'four_day_trial' ? 4 : 7} Days`}
-                            </span>
-                          </button>
-
-                          <button
-                            type="button"
-                            onClick={() => setSelectedShopForSubscription(shop)}
-                            className="flex items-center justify-center space-x-1 py-1.5 px-2 bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-500 hover:to-purple-500 dark:from-yellow-500 dark:to-amber-500 text-white dark:text-slate-950 text-[10px] font-extrabold rounded-lg shadow-2xs transition-all cursor-pointer"
-                            title="Manage and switch subscription model (Trial, Monthly, Permanent)"
-                          >
-                            <Zap className="w-3 h-3 text-amber-300 dark:text-slate-950" />
-                            <span>Change Plan</span>
-                          </button>
-                        </div>
-                      </div>
-                    ) : shop.plan?.startsWith('monthly_') ? (
-                      <div className="p-3 rounded-2xl bg-purple-50/70 dark:bg-purple-950/30 border border-purple-200/80 dark:border-purple-800 mb-3 text-xs">
-                        <div className="flex items-center justify-between mb-2">
-                          <div className="flex items-center space-x-1.5">
-                            <Calendar className="w-3.5 h-3.5 text-purple-600 dark:text-purple-400" />
-                            <span className="text-[11px] font-black uppercase text-purple-900 dark:text-purple-200">
-                              Monthly: {shop.plan.replace('monthly_', '').toUpperCase()}
-                            </span>
-                          </div>
-                          <span className="text-[10px] font-bold text-purple-700 dark:text-purple-300 bg-white dark:bg-slate-800 px-2 py-0.5 rounded-full border border-purple-200 dark:border-purple-700">
-                            Monthly Recurring
-                          </span>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => setSelectedShopForSubscription(shop)}
-                          className="w-full py-1 text-[10px] font-black uppercase tracking-wider text-purple-700 dark:text-yellow-400 hover:underline flex items-center justify-center space-x-1"
-                        >
-                          <span>Manage Monthly Renewal &amp; Tier →</span>
-                        </button>
-                      </div>
-                    ) : (
-                      <div className="p-3 rounded-2xl bg-slate-50 dark:bg-slate-800 border border-slate-200/80 dark:border-slate-700 mb-3 text-xs">
-                        <div className="flex items-center justify-between mb-2">
-                          <div className="flex items-center space-x-1.5">
-                            <Zap className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
-                            <span className="text-[11px] font-black uppercase text-slate-800 dark:text-slate-200">
-                              Plan: {(shop.plan || 'Permanent').toUpperCase()}
-                            </span>
-                          </div>
-                          <span className="text-[10px] font-bold text-emerald-700 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/60 px-2 py-0.5 rounded-full border border-emerald-200 dark:border-emerald-800">
-                            Lifetime Active
-                          </span>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => setSelectedShopForSubscription(shop)}
-                          className="w-full py-1 text-[10px] font-black uppercase tracking-wider text-indigo-600 dark:text-yellow-400 hover:underline flex items-center justify-center space-x-1"
-                        >
-                          <span>Modify Subscription Model →</span>
-                        </button>
-                      </div>
-                    )}
-                  </div>
-
-                  {/* Actions Bar */}
-                  <div className="pt-3 border-t border-slate-100 dark:border-slate-800 space-y-2">
-                    {/* Primary Subscription Management Button */}
-                    <button
-                      type="button"
-                      onClick={() => setSelectedShopForSubscription(shop)}
-                      className="w-full flex items-center justify-center space-x-2 py-2 bg-gradient-to-r from-purple-50 via-indigo-50 to-purple-50 dark:from-purple-950/40 dark:via-indigo-950/40 dark:to-purple-950/40 hover:from-purple-100 hover:to-indigo-100 dark:hover:from-purple-900/60 dark:hover:to-indigo-900/60 text-purple-800 dark:text-yellow-400 border border-purple-200 dark:border-purple-800 text-xs font-black rounded-xl transition-all cursor-pointer shadow-2xs"
-                      title="Manage subscription model: 4-day trial, 7-day trial, monthly recurring, or permanent lifetime plan"
-                    >
-                      <CreditCard className="w-3.5 h-3.5 text-purple-600 dark:text-yellow-400" />
-                      <span>Manage Subscription &amp; Plan</span>
-                    </button>
-                    {/* Master System Operational Toggle: Enable / Disable Service */}
-                    {shop.status === 'suspended' ? (
-                      <button
-                        type="button"
-                        onClick={() => handleToggleShopStatus(shop.slug, 'active', shop.name)}
-                        disabled={togglingShopSlug === shop.slug}
-                        className="w-full flex items-center justify-center space-x-1.5 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black rounded-xl shadow-xs transition-all cursor-pointer disabled:opacity-50"
-                        title="Reactivate shop system and restore owner desk login"
-                      >
-                        <Power className={`w-3.5 h-3.5 ${togglingShopSlug === shop.slug ? 'animate-spin' : ''}`} />
-                        <span>{togglingShopSlug === shop.slug ? 'Enabling Service...' : 'ENABLE SYSTEM (RESTORE SERVICE)'}</span>
-                      </button>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => handleToggleShopStatus(shop.slug, 'suspended', shop.name)}
-                        disabled={togglingShopSlug === shop.slug}
-                        className="w-full flex items-center justify-center space-x-1.5 py-2 bg-rose-50 dark:bg-rose-950/40 hover:bg-rose-100 dark:hover:bg-rose-900/60 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800 text-xs font-bold rounded-xl transition-all cursor-pointer disabled:opacity-50"
-                        title="Disable shop system (owner will see 'THE SUPER ADMIN HAS STOPPED YOUR SERVICE')"
-                      >
-                        <PowerOff className={`w-3.5 h-3.5 text-rose-600 dark:text-rose-400 ${togglingShopSlug === shop.slug ? 'animate-spin' : ''}`} />
-                        <span>{togglingShopSlug === shop.slug ? 'Disabling Service...' : 'Disable System (Stop Service)'}</span>
-                      </button>
-                    )}
-
-                    {/* Official Shop Report Download Button (PDF) */}
-                    <button
-                      type="button"
-                      onClick={() => handleDownloadReport(shop)}
-                      disabled={downloadingReportSlug === shop.slug}
-                      className="w-full flex items-center justify-center space-x-2 py-2.5 bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 dark:from-slate-800 dark:via-indigo-950 dark:to-slate-800 hover:from-slate-800 hover:to-indigo-900 text-white text-xs font-black rounded-xl shadow-xs transition-all cursor-pointer disabled:opacity-50"
-                      title="Download comprehensive performance audit, print analytics, and ledger in publication PDF format"
-                    >
-                      <FileDown
-                        className={`w-3.5 h-3.5 text-amber-300 ${
-                          downloadingReportSlug === shop.slug ? 'animate-bounce' : ''
-                        }`}
-                      />
-                      <span>
-                        {downloadingReportSlug === shop.slug
-                          ? 'Generating Audit PDF...'
-                          : 'Download Shop Report (PDF)'}
-                      </span>
-                    </button>
-
-                    {/* Primary Action Buttons */}
-                    <div className="grid grid-cols-2 gap-2">
-                      <button
-                        type="button"
-                        onClick={() => setSelectedShopForStandee(shop)}
-                        className="flex items-center justify-center space-x-1.5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold rounded-xl shadow-xs transition-all cursor-pointer"
-                      >
-                        <QrCode className="w-3.5 h-3.5" />
-                        <span>Standee &amp; QR</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setActiveDemoShop(shop);
-                          setActiveTab('demo');
-                        }}
-                        className="flex items-center justify-center space-x-1.5 py-2 bg-slate-900 hover:bg-slate-800 dark:bg-slate-800 dark:hover:bg-slate-700 text-white text-xs font-bold rounded-xl shadow-xs transition-all cursor-pointer"
-                      >
-                        <Play className="w-3.5 h-3.5 text-amber-400 fill-current" />
-                        <span>Live Demo</span>
-                      </button>
-                    </div>
-
-                    {/* Secondary Actions */}
-                    <div className="flex items-center justify-between text-xs pt-1">
-                      <button
-                        type="button"
-                        onClick={() => handleSeedOrders(shop.slug)}
-                        className="text-purple-700 dark:text-purple-400 hover:text-purple-900 dark:hover:text-purple-300 font-bold flex items-center space-x-1 cursor-pointer"
-                        title="Inject 3 realistic mock orders for presentation"
-                      >
-                        <Sparkles className="w-3 h-3 text-amber-500" />
-                        <span>Seed Orders</span>
-                      </button>
-
-                      <div className="flex items-center space-x-1">
-                        <button
-                          type="button"
-                          onClick={() => setSelectedShopForEdit(shop)}
-                          className="p-1.5 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg transition-colors cursor-pointer"
-                          title="Edit Shop Settings"
-                        >
-                          <Edit className="w-3.5 h-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleDeleteShop(shop.slug, shop.name)}
-                          className="p-1.5 text-rose-600 dark:text-rose-400 hover:text-rose-800 dark:hover:text-rose-300 hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded-lg transition-colors cursor-pointer"
-                          title="Delete Shop"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-
-          {shops.length === 0 ? (
-            <div className="text-center py-20 px-4 bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 shadow-2xs transition-colors">
-              <div className="w-16 h-16 rounded-2xl bg-indigo-50 dark:bg-slate-800 border border-indigo-100 dark:border-slate-700 flex items-center justify-center mx-auto mb-4 text-indigo-600 dark:text-yellow-400">
-                <Store className="w-8 h-8" />
-              </div>
-              <h4 className="text-base font-extrabold text-slate-900 dark:text-slate-100">No Shops in Super Admin Panel</h4>
-              <p className="text-xs text-slate-500 dark:text-slate-400 max-w-md mx-auto mt-1 mb-6">
-                All pre-seeded demo shops and orders have been removed. Ready for onboarding.
-              </p>
               <button
                 type="button"
                 onClick={() => setActiveTab('generate')}
-                className="inline-flex items-center space-x-2 px-5 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold rounded-xl shadow-xs transition-colors cursor-pointer"
+                className="inline-flex items-center space-x-1.5 px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold rounded-xl transition-colors cursor-pointer"
               >
                 <Plus className="w-4 h-4" />
-                <span>Generate First Shop</span>
+                <span>New Store</span>
               </button>
             </div>
-          ) : filteredShops.length === 0 ? (
-            <div className="text-center py-16 bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 transition-colors">
-              <Store className="w-10 h-10 text-slate-300 dark:text-slate-600 mx-auto mb-2" />
-              <h4 className="text-sm font-bold text-slate-700 dark:text-slate-200">No shops match your search</h4>
-              <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-                Try clearing your search query or generate a new shop system.
+          </div>
+
+          {/* 5-Card KPI Strip */}
+          <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-5 gap-3">
+            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4">
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                Total Stores
+              </p>
+              <p className="text-2xl font-bold font-mono tabular-nums text-slate-900 dark:text-slate-100 mt-1">
+                {stats?.totalShops ?? shops.length}
+              </p>
+              <p className="text-[11px] text-emerald-600 dark:text-emerald-400 font-medium mt-0.5">
+                {shops.filter((s) => s.status !== 'suspended').length} active
               </p>
             </div>
-          ) : null}
-        </div>
-      )}
 
-      {/* TAB 2: GENERATE NEW SHOP WIZARD */}
-      {activeTab === 'generate' && (
-        <ShopGeneratorWizard
-          onShopCreated={handleShopCreated}
-          onCancel={() => setActiveTab('shops')}
-        />
-      )}
+            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4">
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                Paid Plans
+              </p>
+              <p className="text-2xl font-bold font-mono tabular-nums text-slate-900 dark:text-slate-100 mt-1">
+                {paidPlansCount}
+              </p>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">Monthly &amp; Lifetime</p>
+            </div>
 
-      {/* TAB 3: LIVE DEMO SHOWCASE */}
-      {activeTab === 'demo' && activeDemoShop && (
-        <LiveDemoShowcase
-          shops={shops}
-          activeShop={activeDemoShop}
-          onSelectShop={(s) => setActiveDemoShop(s)}
-          onLaunchCustomerView={(slug) => onNavigateToCustomer(slug)}
-          onLaunchOwnerView={(slug) => onNavigateToOwner(slug)}
-        />
-      )}
+            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4">
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                Trials
+              </p>
+              <p className="text-2xl font-bold font-mono tabular-nums text-amber-600 dark:text-amber-400 mt-1">
+                {activeTrialsCount}
+              </p>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                {expiredTrialsCount} expired
+              </p>
+            </div>
 
-      {/* TAB 4: DEMO MODE SANDBOX (DUMMY SHOP SIMULATION) */}
-      {activeTab === 'demo_sandbox' && (
-        <DemoModeSandbox
-          onLaunchCustomerView={(slug) => onNavigateToCustomer(slug)}
-          onLaunchOwnerView={(slug) => onNavigateToOwner(slug)}
-          onExitDemoMode={() => handleToggleDemoMode(false)}
-        />
-      )}
+            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4">
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                Print Orders
+              </p>
+              <p className="text-2xl font-bold font-mono tabular-nums text-slate-900 dark:text-slate-100 mt-1">
+                {stats?.totalJobs ?? 0}
+              </p>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">All stores</p>
+            </div>
 
-      {/* TAB 5: HELPLINE & SERVICE PROVIDER SUPPORT MANAGEMENT */}
-      {activeTab === 'helpline' && (
-        <div className="space-y-6">
-          {/* Header Card */}
-          <div className="bg-gradient-to-r from-slate-900 to-indigo-950 p-6 rounded-3xl border border-indigo-500/30 text-white shadow-xl">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-              <div className="flex items-start space-x-3.5">
-                <div className="w-11 h-11 rounded-2xl bg-indigo-500/20 border border-indigo-400/40 flex items-center justify-center shrink-0">
-                  <Headphones className="w-6 h-6 text-sky-300" />
-                </div>
+            <div className="col-span-2 sm:col-span-1 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4">
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                Gross Volume
+              </p>
+              <p className="text-2xl font-bold font-mono tabular-nums text-emerald-600 dark:text-emerald-400 mt-1">
+                ₹{stats?.totalRevenue ?? 0}
+              </p>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">Platform turnover</p>
+            </div>
+          </div>
+
+          {isDemoMode && (
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 p-4 bg-emerald-50 dark:bg-emerald-950/30 rounded-2xl border border-emerald-200 dark:border-emerald-800">
+              <div className="flex items-center space-x-3">
+                <Sparkles className="w-5 h-5 text-emerald-600 dark:text-emerald-400 shrink-0" />
                 <div>
-                  <h3 className="text-base sm:text-lg font-black text-white flex items-center gap-2">
-                    <span>Service Provider Helpline & Support Desk</span>
-                    <span className="text-[10px] bg-sky-500/20 border border-sky-400/40 text-sky-200 px-2 py-0.5 rounded-full font-mono uppercase">
-                      Live Broadcast
-                    </span>
-                  </h3>
-                  <p className="text-xs text-slate-300 mt-1 max-w-2xl">
-                    Configure your official helpline contact information. Whenever you disable or suspend a store, or when an owner's 4-day or 7-day free plan ends, these details are dynamically shown on their screen with one-tap Call, WhatsApp, and Email buttons.
+                  <p className="text-xs font-bold text-emerald-950 dark:text-emerald-200">
+                    Sandbox Mode Active — Apex Digital Prints
+                  </p>
+                  <p className="text-[11px] text-emerald-800 dark:text-emerald-300">
+                    Live customer stores are unaffected.
                   </p>
                 </div>
               </div>
-              <button
-                type="button"
-                onClick={loadContactData}
-                className="px-3.5 py-2 bg-white/10 hover:bg-white/20 text-white text-xs font-bold rounded-xl transition cursor-pointer flex items-center gap-1.5 self-start sm:self-center"
-              >
-                <RefreshCw className="w-3.5 h-3.5" />
-                <span>Reload</span>
-              </button>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-            {/* Contact Form */}
-            <form onSubmit={handleSaveContact} className="lg:col-span-7 bg-white dark:bg-slate-900 p-6 rounded-3xl border border-slate-200 dark:border-slate-800 shadow-sm space-y-4">
-              <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3">
-                <h4 className="text-sm font-black text-slate-900 dark:text-white flex items-center gap-2">
-                  <ShieldCheck className="w-4 h-4 text-emerald-500" />
-                  <span>Helpline Credentials & Details</span>
-                </h4>
-                <span className="text-[11px] text-slate-400">Authenticated as Super Admin</span>
-              </div>
-
-              <div>
-                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
-                  Service Provider / Admin Name *
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={contactData.name}
-                  onChange={(e) => setContactData({ ...contactData, name: e.target.value })}
-                  placeholder="e.g. Priyanshu Gupta"
-                  className="w-full px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-semibold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
-                  Official Title / Designation
-                </label>
-                <input
-                  type="text"
-                  value={contactData.serviceProviderTitle}
-                  onChange={(e) => setContactData({ ...contactData, serviceProviderTitle: e.target.value })}
-                  placeholder="e.g. Platform Service Provider & Super Admin"
-                  className="w-full px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-semibold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                />
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
-                    Phone / Helpline Number *
-                  </label>
-                  <div className="relative">
-                    <PhoneCall className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                    <input
-                      type="text"
-                      required
-                      value={contactData.phone}
-                      onChange={(e) => setContactData({ ...contactData, phone: e.target.value })}
-                      placeholder="+91 98765 00111"
-                      className="w-full pl-9 pr-3.5 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-semibold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                    />
-                  </div>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
-                    WhatsApp Number (with country code) *
-                  </label>
-                  <div className="relative">
-                    <MessageCircle className="w-4 h-4 text-emerald-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                    <input
-                      type="text"
-                      required
-                      value={contactData.whatsappNumber}
-                      onChange={(e) => setContactData({ ...contactData, whatsappNumber: e.target.value })}
-                      placeholder="+91 98765 00111"
-                      className="w-full pl-9 pr-3.5 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-semibold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                    />
-                  </div>
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
-                  Support Email Address *
-                </label>
-                <div className="relative">
-                  <Mail className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                  <input
-                    type="email"
-                    required
-                    value={contactData.email}
-                    onChange={(e) => setContactData({ ...contactData, email: e.target.value })}
-                    placeholder="guptapriyanshu0101@gmail.com"
-                    className="w-full pl-9 pr-3.5 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-semibold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
-                  Custom Notice / Guidance for Suspended Stores
-                </label>
-                <textarea
-                  rows={3}
-                  value={contactData.customNote}
-                  onChange={(e) => setContactData({ ...contactData, customNote: e.target.value })}
-                  placeholder="Explain instructions to the store owner on how to reactivate or upgrade..."
-                  className="w-full px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-semibold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                />
-              </div>
-
-              <div className="pt-2 flex items-center justify-between">
-                <p className="text-[11px] text-slate-400">
-                  Updates take effect instantly in Firestore and disk cache.
-                </p>
+              <div className="flex items-center space-x-2">
+                {activeTab !== 'demo_sandbox' && (
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('demo_sandbox')}
+                    className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-xl cursor-pointer"
+                  >
+                    Open Sandbox
+                  </button>
+                )}
                 <button
-                  type="submit"
-                  disabled={savingContact}
-                  className="px-6 py-2.5 bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-500 hover:to-purple-500 text-white text-xs font-black rounded-xl shadow-md transition cursor-pointer flex items-center space-x-2 disabled:opacity-50"
+                  type="button"
+                  onClick={() => handleToggleDemoMode(false)}
+                  className="px-3 py-1.5 bg-white dark:bg-slate-800 border border-emerald-200 dark:border-emerald-700 text-emerald-900 dark:text-emerald-200 text-xs font-semibold rounded-xl cursor-pointer"
                 >
-                  {savingContact ? (
-                    <>
-                      <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-                      <span>Saving...</span>
-                    </>
-                  ) : (
-                    <>
-                      <CheckCircle2 className="w-3.5 h-3.5 text-emerald-300" />
-                      <span>Save Helpline Details</span>
-                    </>
-                  )}
+                  Exit
                 </button>
               </div>
-            </form>
+            </div>
+          )}
 
-            {/* Live Preview Card */}
-            <div className="lg:col-span-5 space-y-4">
-              <div className="bg-slate-50 dark:bg-slate-800/60 p-5 rounded-3xl border border-slate-200 dark:border-slate-700">
-                <div className="flex items-center space-x-2 text-xs font-black text-slate-900 dark:text-white mb-3">
-                  <Sparkles className="w-4 h-4 text-amber-500" />
-                  <span>Store Owner Screen Preview</span>
+          {/* TAB 1: STORES DIRECTORY */}
+          {activeTab === 'shops' && (
+            <div className="space-y-4">
+              {/* Search, Quick Status Filter Chips & View Switcher Toolbar */}
+              <div className="bg-white dark:bg-slate-900 p-4 rounded-2xl border border-slate-200 dark:border-slate-800 space-y-3">
+                <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-3">
+                  <div className="relative flex-1 max-w-md">
+                    <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      type="text"
+                      placeholder="Search store name, slug, owner, phone, location..."
+                      value={searchQuery}
+                      onChange={(e) => setSearchQuery(e.target.value)}
+                      className="w-full pl-9 pr-4 py-2 text-xs border border-slate-200 dark:border-slate-700 rounded-xl bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder-slate-400 focus:bg-white dark:focus:bg-slate-900 focus:ring-2 focus:ring-indigo-600 outline-none"
+                    />
+                  </div>
+
+                  <div className="inline-flex p-1 bg-slate-100 dark:bg-slate-800 rounded-xl border border-slate-200 dark:border-slate-700 self-start md:self-auto">
+                    <button
+                      type="button"
+                      onClick={() => setViewMode('table')}
+                      className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold flex items-center space-x-1 cursor-pointer transition-colors ${
+                        viewMode === 'table'
+                          ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-2xs'
+                          : 'text-slate-500 dark:text-slate-400'
+                      }`}
+                    >
+                      <List className="w-3.5 h-3.5" />
+                      <span>Table</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setViewMode('cards')}
+                      className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold flex items-center space-x-1 cursor-pointer transition-colors ${
+                        viewMode === 'cards'
+                          ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-2xs'
+                          : 'text-slate-500 dark:text-slate-400'
+                      }`}
+                    >
+                      <LayoutGrid className="w-3.5 h-3.5" />
+                      <span>Cards</span>
+                    </button>
+                  </div>
                 </div>
-                <p className="text-[11px] text-slate-500 dark:text-slate-400 mb-4">
-                  This is exactly how disabled or trial-ended store owners will view your contact information:
-                </p>
 
-                <div className="p-4 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm space-y-3">
+                {/* Wrapped Quick Status Filter Chips (No Scrolling) */}
+                <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-slate-100 dark:border-slate-800">
+                  {[
+                    { id: 'all', label: 'All Stores', count: shops.length },
+                    { id: 'active', label: 'Paid Active', count: paidPlansCount },
+                    { id: 'trial', label: 'Trials', count: activeTrialsCount + expiredTrialsCount },
+                    { id: 'expiring', label: 'Needs Renewal', count: renewalAttentionShops.length },
+                    { id: 'suspended', label: 'Paused', count: pausedShopsCount },
+                  ].map((chip) => {
+                    const active = statusFilter === chip.id;
+                    return (
+                      <button
+                        key={chip.id}
+                        type="button"
+                        onClick={() => setStatusFilter(chip.id as any)}
+                        className={`inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-lg text-[11px] font-bold transition-colors cursor-pointer border ${
+                          active
+                            ? 'bg-indigo-600 dark:bg-yellow-400 text-white dark:text-slate-950 border-indigo-600 dark:border-yellow-400'
+                            : 'bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700'
+                        }`}
+                      >
+                        <span>{chip.label}</span>
+                        <span
+                          className={`px-1.5 py-0.2 rounded text-[10px] font-mono ${
+                            active
+                              ? 'bg-white/20 dark:bg-slate-950/20'
+                              : 'bg-slate-200/80 dark:bg-slate-700 text-slate-700 dark:text-slate-200'
+                          }`}
+                        >
+                          {chip.count}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {shops.length === 0 ? (
+                <div className="text-center py-16 px-4 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800">
+                  <div className="w-12 h-12 rounded-xl bg-indigo-50 dark:bg-slate-800 border border-indigo-100 dark:border-slate-700 flex items-center justify-center mx-auto mb-3 text-indigo-600 dark:text-indigo-400">
+                    <Store className="w-6 h-6" />
+                  </div>
+                  <h4 className="text-sm font-bold text-slate-900 dark:text-slate-100">No stores created yet</h4>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 mb-5">
+                    Create your first store to generate a QR standee and owner PIN.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('generate')}
+                    className="inline-flex items-center space-x-1.5 px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold rounded-xl cursor-pointer"
+                  >
+                    <Plus className="w-4 h-4" />
+                    <span>Create First Store</span>
+                  </button>
+                </div>
+              ) : filteredShops.length === 0 ? (
+                <div className="text-center py-14 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800">
+                  <Store className="w-8 h-8 text-slate-300 dark:text-slate-600 mx-auto mb-2" />
+                  <h4 className="text-sm font-bold text-slate-700 dark:text-slate-200">No stores match your filter</h4>
+                </div>
+              ) : viewMode === 'table' ? (
+                /* TABLE VIEW */
+                <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden">
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left border-collapse">
+                      <thead>
+                        <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-800/60 text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                          <th className="py-3 px-4">Store</th>
+                          <th className="py-3 px-4">Subscription Plan</th>
+                          <th className="py-3 px-4">Status</th>
+                          <th className="py-3 px-4">Owner PIN</th>
+                          <th className="py-3 px-4">Orders / Rev</th>
+                          <th className="py-3 px-4 text-right">Actions</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100 dark:divide-slate-800 text-xs">
+                        {filteredShops.map((shop) => {
+                          const planMeta = formatPlanLabel(shop);
+                          const ownerPin = shop.settings?.ownerPin || (shop as any).ownerPin || '—';
+                          const isTrialModel = Boolean(shop.isTrial || shop.plan === 'four_day_trial' || shop.plan === 'free_trial' || shop.status === 'trial');
+
+                          return (
+                            <tr
+                              key={shop.id}
+                              className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40 transition-colors"
+                            >
+                              <td className="py-3.5 px-4">
+                                <div className="font-bold text-slate-900 dark:text-slate-100">{shop.name}</div>
+                                <div className="flex items-center gap-2 mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+                                  <span className="font-mono text-indigo-600 dark:text-indigo-400">/{shop.slug}</span>
+                                  <span>·</span>
+                                  <span>{shop.ownerName}</span>
+                                </div>
+                              </td>
+
+                              <td className="py-3.5 px-4">
+                                <div className="flex items-center gap-2 flex-wrap">
+                                  <span
+                                    className={`px-2 py-0.5 rounded-md text-[11px] font-semibold border ${
+                                      planMeta.tone === 'emerald'
+                                        ? 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800'
+                                        : planMeta.tone === 'rose'
+                                        ? 'bg-rose-50 dark:bg-rose-950/50 text-rose-700 dark:text-rose-300 border-rose-200 dark:border-rose-800'
+                                        : planMeta.tone === 'amber'
+                                        ? 'bg-amber-50 dark:bg-amber-950/50 text-amber-800 dark:text-amber-300 border-amber-200 dark:border-amber-800'
+                                        : 'bg-indigo-50 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-300 border-indigo-200 dark:border-indigo-800'
+                                    }`}
+                                  >
+                                    {planMeta.label}
+                                  </span>
+
+                                  <button
+                                    type="button"
+                                    onClick={() => setSelectedShopForSubscription(shop)}
+                                    className="px-2 py-0.5 rounded-md bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-semibold cursor-pointer"
+                                  >
+                                    Manage Plan
+                                  </button>
+
+                                  {isTrialModel && (
+                                    <button
+                                      type="button"
+                                      onClick={() => handleExtendTrial(shop.slug, shop.name, shop.plan === 'four_day_trial' ? 4 : 7)}
+                                      disabled={extendingTrialSlug === shop.slug}
+                                      className="px-1.5 py-0.5 rounded-md border border-slate-200 dark:border-slate-700 text-[10px] font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                                    >
+                                      +{shop.plan === 'four_day_trial' ? 4 : 7}d
+                                    </button>
+                                  )}
+                                </div>
+                              </td>
+
+                              <td className="py-3.5 px-4">
+                                {shop.status === 'suspended' ? (
+                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-semibold bg-rose-50 dark:bg-rose-950/50 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800">
+                                    Paused
+                                  </span>
+                                ) : (
+                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-semibold bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
+                                    Active
+                                  </span>
+                                )}
+                              </td>
+
+                              <td className="py-3.5 px-4">
+                                <div className="inline-flex items-center gap-1.5">
+                                  <span className="font-mono font-bold text-slate-800 dark:text-slate-200 bg-slate-100 dark:bg-slate-800 px-2 py-0.5 rounded-md border border-slate-200 dark:border-slate-700">
+                                    {ownerPin}
+                                  </span>
+                                  {ownerPin !== '—' && (
+                                    <button
+                                      type="button"
+                                      onClick={() => handleCopy(ownerPin, `tbl-pin-${shop.id}`)}
+                                      className="p-1 rounded-md hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-500 cursor-pointer"
+                                      title="Copy Owner PIN"
+                                    >
+                                      {copiedId === `tbl-pin-${shop.id}` ? (
+                                        <Check className="w-3.5 h-3.5 text-emerald-600" />
+                                      ) : (
+                                        <Copy className="w-3.5 h-3.5" />
+                                      )}
+                                    </button>
+                                  )}
+                                </div>
+                              </td>
+
+                              <td className="py-3.5 px-4 font-mono tabular-nums">
+                                <div className="font-semibold text-slate-900 dark:text-slate-100">
+                                  {shop.totalJobsCount ?? 0} orders
+                                </div>
+                                <div className="text-[11px] text-emerald-600 dark:text-emerald-400">
+                                  {shop.settings.currency}{shop.totalRevenue ?? 0}
+                                </div>
+                              </td>
+
+                              <td className="py-3.5 px-4">
+                                <div className="flex items-center justify-end gap-1">
+                                  <button
+                                    type="button"
+                                    onClick={() => handleCopyOwnerKit(shop)}
+                                    className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-indigo-600 dark:text-yellow-400 hover:bg-indigo-50 dark:hover:bg-slate-800 cursor-pointer"
+                                    title="Copy Owner Onboarding Kit (URLs + PIN)"
+                                  >
+                                    {copiedId === `kit-${shop.id}` ? (
+                                      <Check className="w-3.5 h-3.5 text-emerald-600" />
+                                    ) : (
+                                      <Share2 className="w-3.5 h-3.5" />
+                                    )}
+                                  </button>
+
+                                  <button
+                                    type="button"
+                                    onClick={() => setSelectedShopForStandee(shop)}
+                                    className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-indigo-600 dark:text-indigo-400 hover:bg-indigo-50 dark:hover:bg-indigo-950/50 cursor-pointer"
+                                    title="Standee & QR"
+                                  >
+                                    <QrCode className="w-3.5 h-3.5" />
+                                  </button>
+
+                                  <button
+                                    type="button"
+                                    onClick={() => handleDownloadReport(shop)}
+                                    disabled={downloadingReportSlug === shop.slug}
+                                    className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer disabled:opacity-50"
+                                    title="Download PDF Report"
+                                  >
+                                    <FileDown className="w-3.5 h-3.5" />
+                                  </button>
+
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setActiveDemoShop(shop);
+                                      setActiveTab('demo');
+                                    }}
+                                    className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/50 cursor-pointer"
+                                    title="Open in Live Demo"
+                                  >
+                                    <Play className="w-3.5 h-3.5" />
+                                  </button>
+
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      handleToggleShopStatus(
+                                        shop.slug,
+                                        shop.status === 'suspended' ? 'active' : 'suspended',
+                                        shop.name
+                                      )
+                                    }
+                                    disabled={togglingShopSlug === shop.slug}
+                                    className={`p-1.5 rounded-lg border cursor-pointer disabled:opacity-50 ${
+                                      shop.status === 'suspended'
+                                        ? 'border-emerald-200 dark:border-emerald-800 text-emerald-600 hover:bg-emerald-50 dark:hover:bg-emerald-950/50'
+                                        : 'border-amber-200 dark:border-amber-800 text-amber-600 hover:bg-amber-50 dark:hover:bg-amber-950/50'
+                                    }`}
+                                    title={shop.status === 'suspended' ? 'Reactivate Store' : 'Pause Store'}
+                                  >
+                                    {shop.status === 'suspended' ? (
+                                      <Power className="w-3.5 h-3.5" />
+                                    ) : (
+                                      <PowerOff className="w-3.5 h-3.5" />
+                                    )}
+                                  </button>
+
+                                  <button
+                                    type="button"
+                                    onClick={() => setSelectedShopForEdit(shop)}
+                                    className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                                    title="Edit Store"
+                                  >
+                                    <Edit className="w-3.5 h-3.5" />
+                                  </button>
+
+                                  <button
+                                    type="button"
+                                    onClick={() => handleDeleteShop(shop.slug, shop.name)}
+                                    className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/50 cursor-pointer"
+                                    title="Delete Store"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                </div>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              ) : (
+                /* CARD GRID VIEW */
+                <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+                  {filteredShops.map((shop) => {
+                    const trialInfo = calculateTrialRemaining(shop);
+                    const isTrialModel = Boolean(shop.isTrial || shop.plan === 'four_day_trial' || shop.plan === 'free_trial' || shop.status === 'trial');
+                    const planMeta = formatPlanLabel(shop);
+                    const ownerPin = shop.settings?.ownerPin || (shop as any).ownerPin || '—';
+
+                    return (
+                      <div
+                        key={shop.id}
+                        className={`rounded-2xl border p-5 flex flex-col justify-between transition-colors ${
+                          shop.status === 'suspended'
+                            ? 'bg-rose-50/40 dark:bg-rose-950/20 border-rose-200 dark:border-rose-800'
+                            : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800'
+                        }`}
+                      >
+                        <div>
+                          <div className="flex items-start justify-between gap-2 mb-3">
+                            <div>
+                              <h3 className="text-base font-bold text-slate-900 dark:text-slate-100">
+                                {shop.name}
+                              </h3>
+                              <span className="inline-block px-2 py-0.5 rounded-md text-[10px] font-mono font-semibold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700 mt-1">
+                                /{shop.slug}
+                              </span>
+                            </div>
+
+                            {shop.status === 'suspended' ? (
+                              <span className="px-2 py-0.5 rounded-md text-[10px] font-bold uppercase bg-rose-100 dark:bg-rose-950/60 text-rose-800 dark:text-rose-300 border border-rose-200 dark:border-rose-800">
+                                Paused
+                              </span>
+                            ) : (
+                              <span
+                                className={`px-2 py-0.5 rounded-md text-[10px] font-bold uppercase border ${
+                                  planMeta.tone === 'emerald'
+                                    ? 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800'
+                                    : planMeta.tone === 'rose'
+                                    ? 'bg-rose-50 dark:bg-rose-950/50 text-rose-700 dark:text-rose-300 border-rose-200 dark:border-rose-800'
+                                    : planMeta.tone === 'amber'
+                                    ? 'bg-amber-50 dark:bg-amber-950/50 text-amber-800 dark:text-amber-300 border-amber-200 dark:border-amber-800'
+                                    : 'bg-indigo-50 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-300 border-indigo-200 dark:border-indigo-800'
+                                }`}
+                              >
+                                {planMeta.label}
+                              </span>
+                            )}
+                          </div>
+
+                          <div className="space-y-1 text-xs text-slate-600 dark:text-slate-300 bg-slate-50 dark:bg-slate-800/60 p-3 rounded-xl mb-3 border border-slate-200/70 dark:border-slate-700/70">
+                            <div className="flex items-center justify-between">
+                              <span className="font-semibold text-slate-800 dark:text-slate-200">{shop.ownerName}</span>
+                              <span className="text-[11px] font-mono">{shop.phone}</span>
+                            </div>
+                            {shop.address && (
+                              <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">{shop.address}</p>
+                            )}
+                          </div>
+
+                          <div className="p-2.5 rounded-xl bg-amber-50/70 dark:bg-amber-950/30 border border-amber-200/80 dark:border-amber-800/80 mb-3 flex items-center justify-between">
+                            <div className="flex items-center space-x-2">
+                              <KeyRound className="w-3.5 h-3.5 text-amber-700 dark:text-amber-400" />
+                              <span className="text-[10px] uppercase font-bold text-amber-900 dark:text-amber-300">
+                                Owner PIN:
+                              </span>
+                              <span className="font-mono font-bold text-xs text-amber-950 dark:text-amber-100 bg-white dark:bg-slate-900 px-2 py-0.5 rounded border border-amber-200 dark:border-amber-700">
+                                {ownerPin}
+                              </span>
+                            </div>
+                            {ownerPin !== '—' && (
+                              <button
+                                type="button"
+                                onClick={() => handleCopy(ownerPin, `pin-${shop.id}`)}
+                                className="p-1 rounded-md bg-white dark:bg-slate-800 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-slate-600 cursor-pointer"
+                                title="Copy Owner PIN"
+                              >
+                                {copiedId === `pin-${shop.id}` ? (
+                                  <Check className="w-3 h-3 text-emerald-600" />
+                                ) : (
+                                  <Copy className="w-3 h-3" />
+                                )}
+                              </button>
+                            )}
+                          </div>
+
+                          <div className="grid grid-cols-2 gap-2 text-[11px] mb-3">
+                            <div className="p-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
+                              <span className="text-[10px] text-slate-500 dark:text-slate-400 block uppercase font-bold">
+                                Rates
+                              </span>
+                              <span className="font-semibold text-slate-900 dark:text-slate-100">
+                                B&amp;W {shop.settings.currency}{shop.settings.bwPricePerPage} · Color {shop.settings.currency}{shop.settings.colorPricePerPage}
+                              </span>
+                            </div>
+
+                            <div className="p-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
+                              <span className="text-[10px] text-slate-500 dark:text-slate-400 block uppercase font-bold">
+                                UPI
+                              </span>
+                              <span className="font-semibold font-mono text-slate-900 dark:text-slate-100 truncate block">
+                                {shop.settings.enableOnlinePayments && shop.settings.upiId
+                                  ? shop.settings.upiId
+                                  : 'Cash Only'}
+                              </span>
+                            </div>
+                          </div>
+
+                          {isTrialModel && !trialInfo.isTrialExpired && (
+                            <div className="mb-3 space-y-1">
+                              <div className="flex items-center justify-between text-[11px] font-medium text-slate-600 dark:text-slate-300">
+                                <span className="flex items-center gap-1">
+                                  <Clock className="w-3 h-3 text-indigo-600" />
+                                  Trial Countdown
+                                </span>
+                                <span className="font-mono font-bold">{trialInfo.daysLeft}d left</span>
+                              </div>
+                              <div className="w-full bg-slate-100 dark:bg-slate-800 h-1.5 rounded-full overflow-hidden">
+                                <div
+                                  className="bg-indigo-600 h-full rounded-full"
+                                  style={{
+                                    width: `${Math.min(
+                                      100,
+                                      Math.max(10, (trialInfo.daysLeft / (shop.plan === 'four_day_trial' ? 4 : 7)) * 100)
+                                    )}%`,
+                                  }}
+                                />
+                              </div>
+                            </div>
+                          )}
+                        </div>
+
+                        <div className="pt-3 border-t border-slate-100 dark:border-slate-800 space-y-2">
+                          <div className="flex gap-2">
+                            <button
+                              type="button"
+                              onClick={() => setSelectedShopForSubscription(shop)}
+                              className="flex-1 flex items-center justify-center space-x-1.5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold rounded-xl cursor-pointer"
+                            >
+                              <CreditCard className="w-3.5 h-3.5" />
+                              <span>Manage Plan</span>
+                            </button>
+                            {isTrialModel && (
+                              <button
+                                type="button"
+                                onClick={() => handleExtendTrial(shop.slug, shop.name, shop.plan === 'four_day_trial' ? 4 : 7)}
+                                disabled={extendingTrialSlug === shop.slug}
+                                className="px-3 py-2 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 text-xs font-bold rounded-xl cursor-pointer"
+                              >
+                                <Hourglass className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                          </div>
+
+                          <div className="grid grid-cols-2 gap-2">
+                            <button
+                              type="button"
+                              onClick={() => setSelectedShopForStandee(shop)}
+                              className="flex items-center justify-center space-x-1.5 py-2 bg-slate-900 hover:bg-slate-800 dark:bg-slate-800 dark:hover:bg-slate-700 text-white text-xs font-semibold rounded-xl cursor-pointer"
+                            >
+                              <QrCode className="w-3.5 h-3.5" />
+                              <span>Standee &amp; QR</span>
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() => handleDownloadReport(shop)}
+                              disabled={downloadingReportSlug === shop.slug}
+                              className="flex items-center justify-center space-x-1.5 py-2 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 border border-slate-200 dark:border-slate-700 text-xs font-semibold rounded-xl cursor-pointer"
+                            >
+                              <FileDown className="w-3.5 h-3.5" />
+                              <span>PDF Report</span>
+                            </button>
+                          </div>
+
+                          <div className="flex items-center justify-between text-xs pt-1">
+                            <button
+                              type="button"
+                              onClick={() => handleCopyOwnerKit(shop)}
+                              className="text-indigo-600 dark:text-yellow-400 hover:underline font-semibold flex items-center space-x-1 cursor-pointer"
+                            >
+                              {copiedId === `kit-${shop.id}` ? (
+                                <>
+                                  <Check className="w-3 h-3 text-emerald-600" />
+                                  <span className="text-emerald-600">Kit Copied</span>
+                                </>
+                              ) : (
+                                <>
+                                  <Share2 className="w-3 h-3" />
+                                  <span>Copy Owner Kit</span>
+                                </>
+                              )}
+                            </button>
+
+                            <div className="flex items-center space-x-1">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleToggleShopStatus(
+                                    shop.slug,
+                                    shop.status === 'suspended' ? 'active' : 'suspended',
+                                    shop.name
+                                  )
+                                }
+                                disabled={togglingShopSlug === shop.slug}
+                                className="p-1.5 text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg cursor-pointer"
+                                title={shop.status === 'suspended' ? 'Reactivate Store' : 'Pause Store'}
+                              >
+                                {shop.status === 'suspended' ? (
+                                  <Power className="w-3.5 h-3.5 text-emerald-600" />
+                                ) : (
+                                  <PowerOff className="w-3.5 h-3.5 text-amber-600" />
+                                )}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setSelectedShopForEdit(shop)}
+                                className="p-1.5 text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg cursor-pointer"
+                                title="Edit Store"
+                              >
+                                <Edit className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteShop(shop.slug, shop.name)}
+                                className="p-1.5 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded-lg cursor-pointer"
+                                title="Delete Store"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* TAB 2: CREATE STORE WIZARD */}
+          {activeTab === 'generate' && (
+            <ShopGeneratorWizard
+              onShopCreated={handleShopCreated}
+              onCancel={() => setActiveTab('shops')}
+            />
+          )}
+
+          {/* TAB 3: LIVE DEMO SHOWCASE */}
+          {activeTab === 'demo' && activeDemoShop && (
+            <LiveDemoShowcase
+              shops={shops}
+              activeShop={activeDemoShop}
+              onSelectShop={(s) => setActiveDemoShop(s)}
+              onLaunchCustomerView={(slug) => onNavigateToCustomer(slug)}
+              onLaunchOwnerView={(slug) => onNavigateToOwner(slug)}
+            />
+          )}
+
+          {/* TAB 4: DEMO SANDBOX */}
+          {activeTab === 'demo_sandbox' && (
+            <DemoModeSandbox
+              onLaunchCustomerView={(slug) => onNavigateToCustomer(slug)}
+              onLaunchOwnerView={(slug) => onNavigateToOwner(slug)}
+              onExitDemoMode={() => handleToggleDemoMode(false)}
+            />
+          )}
+
+          {/* TAB: ANALYTICS & RENEWAL RADAR */}
+          {activeTab === 'analytics' && (
+            <div className="space-y-5">
+              {/* Platform Averages Strip */}
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+                <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4">
+                  <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                    Avg Orders / Store
+                  </p>
+                  <p className="text-2xl font-bold font-mono tabular-nums text-slate-900 dark:text-white mt-1">
+                    {shops.length > 0 ? Math.round((stats?.totalJobs ?? 0) / shops.length) : 0}
+                  </p>
+                </div>
+
+                <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4">
+                  <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                    Avg Revenue / Store
+                  </p>
+                  <p className="text-2xl font-bold font-mono tabular-nums text-emerald-600 dark:text-emerald-400 mt-1">
+                    ₹{shops.length > 0 ? Math.round((stats?.totalRevenue ?? 0) / shops.length) : 0}
+                  </p>
+                </div>
+
+                <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4">
+                  <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                    Active Retention
+                  </p>
+                  <p className="text-2xl font-bold font-mono tabular-nums text-indigo-600 dark:text-yellow-400 mt-1">
+                    {shops.length > 0 ? Math.round(((shops.length - pausedShopsCount) / shops.length) * 100) : 0}%
+                  </p>
+                </div>
+
+                <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4">
+                  <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                    Renewal Alerts
+                  </p>
+                  <p className={`text-2xl font-bold font-mono tabular-nums mt-1 ${renewalAttentionShops.length > 0 ? 'text-rose-600 dark:text-rose-400' : 'text-emerald-600 dark:text-emerald-400'}`}>
+                    {renewalAttentionShops.length}
+                  </p>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+                {/* Subscription Mix Breakdown */}
+                <div className="lg:col-span-5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 space-y-4">
+                  <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                    <CreditCard className="w-4 h-4 text-indigo-600 dark:text-yellow-400" />
+                    <span>Subscription Mix</span>
+                  </h3>
+
+                  <div className="space-y-3">
+                    {[
+                      { label: 'Lifetime Plans', count: lifetimePlansCount, color: 'bg-emerald-500' },
+                      { label: 'Monthly Plans', count: monthlyPlansCount, color: 'bg-indigo-600 dark:bg-yellow-400' },
+                      { label: 'Active Trials', count: activeTrialsCount, color: 'bg-amber-500' },
+                      { label: 'Expired Trials', count: expiredTrialsCount, color: 'bg-rose-500' },
+                      { label: 'Paused Stores', count: pausedShopsCount, color: 'bg-slate-400' },
+                    ].map((row) => {
+                      const pct = shops.length > 0 ? Math.round((row.count / shops.length) * 100) : 0;
+                      return (
+                        <div key={row.label} className="space-y-1">
+                          <div className="flex items-center justify-between text-xs">
+                            <span className="font-semibold text-slate-700 dark:text-slate-300">{row.label}</span>
+                            <span className="font-mono font-bold text-slate-900 dark:text-white">
+                              {row.count} <span className="text-slate-400 font-normal">({pct}%)</span>
+                            </span>
+                          </div>
+                          <div className="w-full h-2 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
+                            <div
+                              className={`h-full rounded-full ${row.color} transition-all duration-300`}
+                              style={{ width: `${row.count > 0 ? Math.max(4, pct) : 0}%` }}
+                            />
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Renewal Radar */}
+                <div className="lg:col-span-7 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 space-y-4">
                   <div className="flex items-center justify-between">
-                    <div>
-                      <p className="text-xs font-black text-slate-900 dark:text-white">
-                        {contactData.name || 'Platform Service Provider'}
-                      </p>
-                      <p className="text-[10px] text-slate-500">
-                        {contactData.serviceProviderTitle || 'Super Admin'}
-                      </p>
-                    </div>
-                    <span className="px-2 py-0.5 rounded-full text-[9px] font-bold bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300">
-                      Official Support
-                    </span>
+                    <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                      <AlertTriangle className="w-4 h-4 text-amber-500" />
+                      <span>Renewal Radar ({renewalAttentionShops.length})</span>
+                    </h3>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setStatusFilter('expiring');
+                        setActiveTab('shops');
+                      }}
+                      className="text-xs font-semibold text-indigo-600 dark:text-yellow-400 hover:underline cursor-pointer"
+                    >
+                      View in Stores
+                    </button>
                   </div>
 
-                  <div className="space-y-2 text-xs">
-                    <div className="flex items-center space-x-2 text-slate-700 dark:text-slate-300">
-                      <PhoneCall className="w-3.5 h-3.5 text-indigo-500 shrink-0" />
-                      <span className="font-semibold">{contactData.phone || '+91 98765 00111'}</span>
+                  {renewalAttentionShops.length === 0 ? (
+                    <div className="text-center py-8 bg-slate-50 dark:bg-slate-800/50 rounded-xl border border-slate-200/70 dark:border-slate-700/70">
+                      <CheckCircle2 className="w-7 h-7 text-emerald-500 mx-auto mb-1.5" />
+                      <p className="text-xs font-bold text-slate-700 dark:text-slate-200">
+                        All trials are healthy
+                      </p>
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                        No stores are expiring within the next 3 days.
+                      </p>
                     </div>
-                    <div className="flex items-center space-x-2 text-slate-700 dark:text-slate-300">
-                      <MessageCircle className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
-                      <span className="font-semibold">{contactData.whatsappNumber || '+91 98765 00111'}</span>
-                    </div>
-                    <div className="flex items-center space-x-2 text-slate-700 dark:text-slate-300 truncate">
-                      <Mail className="w-3.5 h-3.5 text-sky-500 shrink-0" />
-                      <span className="font-semibold truncate">{contactData.email || 'support@copyprint.in'}</span>
-                    </div>
-                  </div>
+                  ) : (
+                    <div className="space-y-2.5 max-h-72 overflow-y-auto pr-1">
+                      {renewalAttentionShops.map(({ shop, trialInfo }) => {
+                        const waUrl = getWhatsAppRenewalUrl(shop, trialInfo.daysLeft, trialInfo.isTrialExpired);
+                        return (
+                          <div
+                            key={shop.id}
+                            className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
+                          >
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-2 flex-wrap">
+                                <span className="text-xs font-bold text-slate-900 dark:text-white truncate">
+                                  {shop.name}
+                                </span>
+                                <span
+                                  className={`px-2 py-0.5 rounded-md text-[10px] font-bold ${
+                                    trialInfo.isTrialExpired
+                                      ? 'bg-rose-100 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300'
+                                      : 'bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300'
+                                  }`}
+                                >
+                                  {trialInfo.isTrialExpired ? 'Expired' : `${trialInfo.daysLeft}d left`}
+                                </span>
+                              </div>
+                              <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                                {shop.ownerName} • {shop.phone || 'No phone'}
+                              </p>
+                            </div>
 
-                  {contactData.customNote && (
-                    <div className="p-2.5 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 rounded-xl text-[11px] text-amber-800 dark:text-amber-300">
-                      {contactData.customNote}
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              {waUrl && (
+                                <a
+                                  href={waUrl}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="inline-flex items-center space-x-1 px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold"
+                                >
+                                  <MessageCircle className="w-3.5 h-3.5" />
+                                  <span>Remind</span>
+                                </a>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => setSelectedShopForSubscription(shop)}
+                                className="px-2.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-bold cursor-pointer"
+                              >
+                                Upgrade
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
                     </div>
                   )}
+                </div>
+              </div>
 
-                  <div className="grid grid-cols-2 gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
-                    <div className="py-2 bg-emerald-600 text-white text-[11px] font-bold rounded-xl text-center shadow-xs">
-                      WhatsApp Provider
+              {/* Top Performing Stores Leaderboard */}
+              <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5">
+                <h3 className="text-sm font-bold text-slate-900 dark:text-white mb-4 flex items-center gap-2">
+                  <Sparkles className="w-4 h-4 text-indigo-600 dark:text-yellow-400" />
+                  <span>Top Performing Stores</span>
+                </h3>
+
+                {topStores.length === 0 ? (
+                  <p className="text-xs text-slate-500 dark:text-slate-400 py-6 text-center">
+                    No store activity recorded yet.
+                  </p>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left text-xs">
+                      <thead>
+                        <tr className="border-b border-slate-200 dark:border-slate-800 text-[10px] uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                          <th className="pb-2.5 pr-4">#</th>
+                          <th className="pb-2.5 pr-4">Store</th>
+                          <th className="pb-2.5 pr-4">Plan</th>
+                          <th className="pb-2.5 pr-4">Orders</th>
+                          <th className="pb-2.5 pr-4">Revenue</th>
+                          <th className="pb-2.5 text-right">Quick Access</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                        {topStores.map((shop, idx) => {
+                          const planMeta = formatPlanLabel(shop);
+                          return (
+                            <tr key={shop.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
+                              <td className="py-3 pr-4 font-mono font-bold text-slate-400">{idx + 1}</td>
+                              <td className="py-3 pr-4">
+                                <span className="font-bold text-slate-900 dark:text-white block">{shop.name}</span>
+                                <span className="text-[11px] font-mono text-slate-500">/{shop.slug}</span>
+                              </td>
+                              <td className="py-3 pr-4">
+                                <span className="px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 text-[11px] font-semibold">
+                                  {planMeta.label}
+                                </span>
+                              </td>
+                              <td className="py-3 pr-4 font-mono font-bold text-slate-900 dark:text-white">
+                                {shop.totalJobsCount ?? 0}
+                              </td>
+                              <td className="py-3 pr-4 font-mono font-bold text-emerald-600 dark:text-emerald-400">
+                                {shop.settings?.currency || '₹'}{shop.totalRevenue ?? 0}
+                              </td>
+                              <td className="py-3 text-right">
+                                <button
+                                  type="button"
+                                  onClick={() => onNavigateToOwner(shop.slug)}
+                                  className="inline-flex items-center space-x-1 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-[11px] font-semibold text-slate-700 dark:text-slate-200 cursor-pointer"
+                                >
+                                  <ExternalLink className="w-3 h-3" />
+                                  <span>Open</span>
+                                </button>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* TAB 5: SUPPORT CONTACT DETAILS */}
+          {activeTab === 'helpline' && (
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+              <form
+                onSubmit={handleSaveContact}
+                className="lg:col-span-7 bg-white dark:bg-slate-900 p-6 rounded-2xl border border-slate-200 dark:border-slate-800 space-y-4"
+              >
+                <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3">
+                  <h4 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                    <Headphones className="w-4 h-4 text-indigo-600" />
+                    <span>Support Contact Information</span>
+                  </h4>
+                  <button
+                    type="button"
+                    onClick={loadContactData}
+                    className="text-xs font-semibold text-indigo-600 hover:underline flex items-center gap-1 cursor-pointer"
+                  >
+                    <RefreshCw className="w-3 h-3" />
+                    <span>Reload</span>
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                      Contact Name *
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={contactData.name}
+                      onChange={(e) => setContactData({ ...contactData, name: e.target.value })}
+                      placeholder="e.g. Priyanshu Gupta"
+                      className="w-full px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-medium text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                      Role / Title
+                    </label>
+                    <input
+                      type="text"
+                      value={contactData.serviceProviderTitle}
+                      onChange={(e) => setContactData({ ...contactData, serviceProviderTitle: e.target.value })}
+                      placeholder="e.g. Support & Billing Lead"
+                      className="w-full px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-medium text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                      Phone Number *
+                    </label>
+                    <div className="relative">
+                      <PhoneCall className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      <input
+                        type="text"
+                        required
+                        value={contactData.phone}
+                        onChange={(e) => setContactData({ ...contactData, phone: e.target.value })}
+                        placeholder="+91 98765 00111"
+                        className="w-full pl-9 pr-3.5 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-medium text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                      />
                     </div>
-                    <div className="py-2 bg-indigo-600 text-white text-[11px] font-bold rounded-xl text-center shadow-xs">
-                      Call Provider
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                      WhatsApp Number *
+                    </label>
+                    <div className="relative">
+                      <PhoneCall className="w-4 h-4 text-emerald-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      <input
+                        type="text"
+                        required
+                        value={contactData.whatsappNumber}
+                        onChange={(e) => setContactData({ ...contactData, whatsappNumber: e.target.value })}
+                        placeholder="+91 98765 00111"
+                        className="w-full pl-9 pr-3.5 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-medium text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    Support Email *
+                  </label>
+                  <div className="relative">
+                    <Mail className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      type="email"
+                      required
+                      value={contactData.email}
+                      onChange={(e) => setContactData({ ...contactData, email: e.target.value })}
+                      placeholder="support@copyprint.in"
+                      className="w-full pl-9 pr-3.5 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-medium text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    Support Message
+                  </label>
+                  <textarea
+                    rows={3}
+                    value={contactData.customNote}
+                    onChange={(e) => setContactData({ ...contactData, customNote: e.target.value })}
+                    placeholder="Short message shown to paused or expired store owners..."
+                    className="w-full px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-medium text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  />
+                </div>
+
+                <div className="pt-2 flex justify-end">
+                  <button
+                    type="submit"
+                    disabled={savingContact}
+                    className="px-5 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold rounded-xl transition cursor-pointer flex items-center space-x-2 disabled:opacity-50"
+                  >
+                    {savingContact ? (
+                      <>
+                        <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                        <span>Saving...</span>
+                      </>
+                    ) : (
+                      <>
+                        <CheckCircle2 className="w-3.5 h-3.5" />
+                        <span>Save Contact Details</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+              </form>
+
+              <div className="lg:col-span-5">
+                <div className="bg-slate-50 dark:bg-slate-800/60 p-5 rounded-2xl border border-slate-200 dark:border-slate-700 space-y-3">
+                  <p className="text-xs font-bold text-slate-900 dark:text-white">
+                    Store Owner Support Card Preview
+                  </p>
+
+                  <div className="p-4 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-700 space-y-3">
+                    <div className="flex items-center justify-between">
+                      <div>
+                        <p className="text-xs font-bold text-slate-900 dark:text-white">
+                          {contactData.name || 'COPY Support'}
+                        </p>
+                        <p className="text-[11px] text-slate-500">
+                          {contactData.serviceProviderTitle || 'Billing & Support'}
+                        </p>
+                      </div>
+                      <span className="px-2 py-0.5 rounded-md text-[10px] font-semibold bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
+                        Support
+                      </span>
+                    </div>
+
+                    <div className="space-y-1.5 text-xs">
+                      <div className="flex items-center space-x-2 text-slate-700 dark:text-slate-300">
+                        <PhoneCall className="w-3.5 h-3.5 text-indigo-500 shrink-0" />
+                        <span className="font-medium font-mono">{contactData.phone || '+91 98765 00111'}</span>
+                      </div>
+                      <div className="flex items-center space-x-2 text-slate-700 dark:text-slate-300 truncate">
+                        <Mail className="w-3.5 h-3.5 text-sky-500 shrink-0" />
+                        <span className="font-medium truncate">{contactData.email || 'support@copyprint.in'}</span>
+                      </div>
+                    </div>
+
+                    {contactData.customNote && (
+                      <div className="p-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-[11px] text-slate-700 dark:text-slate-300">
+                        {contactData.customNote}
+                      </div>
+                    )}
+
+                    <div className="grid grid-cols-2 gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+                      <div className="py-2 bg-emerald-600 text-white text-[11px] font-bold rounded-lg text-center">
+                        WhatsApp Support
+                      </div>
+                      <div className="py-2 bg-indigo-600 text-white text-[11px] font-bold rounded-lg text-center">
+                        Call Support
+                      </div>
                     </div>
                   </div>
                 </div>
               </div>
             </div>
-          </div>
+          )}
         </div>
-      )}
+      </div>
 
-      {/* Counter Standee Modal */}
       {selectedShopForStandee && (
         <CounterStandeeModal
           shop={selectedShopForStandee}
@@ -1713,7 +2058,6 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
         />
       )}
 
-      {/* Edit Shop Modal */}
       {selectedShopForEdit && (
         <EditShopModal
           shop={selectedShopForEdit}
@@ -1723,7 +2067,6 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
         />
       )}
 
-      {/* Manage Client Subscription & Plan Model Modal */}
       {selectedShopForSubscription && (
         <ManageSubscriptionModal
           shop={selectedShopForSubscription}
@@ -1731,12 +2074,11 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
           onClose={() => setSelectedShopForSubscription(null)}
           onUpdated={(updatedShop) => {
             setShops((prev) => prev.map((s) => (s.slug === updatedShop.slug ? updatedShop : s)));
-            showToast(`✓ Subscription model updated for "${updatedShop.name}"!`);
+            showToast(`Plan updated for "${updatedShop.name}".`);
           }}
         />
       )}
 
-      {/* Reset Testing & Demo Data Modal */}
       <ResetDataModal
         isOpen={isResetDataModalOpen}
         onClose={() => setIsResetDataModalOpen(false)}

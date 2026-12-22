@@ -17,6 +17,12 @@ service cloud.firestore {
       allow create, update, delete: if isValidId(jobId);
     }
 
+    match /print_dispatch/{dispatchId} {
+      allow get: if isValidId(dispatchId);
+      allow list: if true;
+      allow create, update, delete: if isValidId(dispatchId);
+    }
+
     match /super_admin_config/{configId} {
       allow get: if isValidId(configId);
       allow list: if true;

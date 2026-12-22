@@ -14,13 +14,26 @@ import {
   Compass,
   ArrowRight,
   ExternalLink,
-  Sparkles,
+  Store,
+  CheckCircle2,
 } from 'lucide-react';
 import { ThemeToggle } from './ThemeToggle';
-import { ShopSettings } from '../types';
+import { ShopSettings, ShopTenant } from '../types';
 import { soundEffects } from '../utils/soundEffects';
+import { collection, getDocs } from 'firebase/firestore';
+import { db } from '../lib/firebase';
 
 export type AppNavView = 'upload' | 'direct-send' | 'owner' | 'super-admin';
+
+interface PublicStoreItem {
+  id: string;
+  slug: string;
+  name: string;
+  address?: string;
+  bwPricePerPage?: number;
+  colorPricePerPage?: number;
+  currency?: string;
+}
 
 interface HeaderProps {
   currentView: AppNavView;
@@ -31,6 +44,8 @@ interface HeaderProps {
   onQuickTrack?: (code: string) => void;
   theme?: 'light' | 'dark';
   onToggleTheme?: () => void;
+  activeShopSlug?: string;
+  onSelectShop?: (slug: string) => void;
 }
 
 export const Header: React.FC<HeaderProps> = ({
@@ -42,30 +57,76 @@ export const Header: React.FC<HeaderProps> = ({
   onQuickTrack,
   theme = 'light',
   onToggleTheme,
+  activeShopSlug = '',
+  onSelectShop,
 }) => {
   const [quickCodeInput, setQuickCodeInput] = useState('');
   const [isMenuOpen, setIsMenuOpen] = useState(false);
+  const [isStoreMenuOpen, setIsStoreMenuOpen] = useState(false);
+  const [publicStores, setPublicStores] = useState<PublicStoreItem[]>([]);
+  const [loadingStores, setLoadingStores] = useState(false);
   const [isContactModalOpen, setIsContactModalOpen] = useState(false);
   const [isTrackModalOpen, setIsTrackModalOpen] = useState(false);
   const [modalTrackCode, setModalTrackCode] = useState('');
   const [copiedField, setCopiedField] = useState<string | null>(null);
 
   const menuRef = useRef<HTMLDivElement>(null);
+  const storeMenuRef = useRef<HTMLDivElement>(null);
 
-  // Close menu on click outside
+  const loadPublicStores = async () => {
+    setLoadingStores(true);
+    try {
+      const res = await fetch('/api/shops/public');
+      if (res.ok) {
+        const data = await res.json();
+        if (data?.success && Array.isArray(data.shops)) {
+          setPublicStores(data.shops);
+          setLoadingStores(false);
+          return;
+        }
+      }
+    } catch {}
+    try {
+      const snap = await getDocs(collection(db, 'shops'));
+      const list: PublicStoreItem[] = [];
+      snap.forEach((docSnap) => {
+        const s = docSnap.data() as ShopTenant;
+        if (s && s.status !== 'suspended' && !s.isTrialExpired) {
+          list.push({
+            id: s.id,
+            slug: s.slug,
+            name: s.settings?.shopName || s.name,
+            address: s.settings?.shopAddress || s.address,
+            bwPricePerPage: s.settings?.bwPricePerPage ?? 2,
+            colorPricePerPage: s.settings?.colorPricePerPage ?? 10,
+            currency: s.settings?.currency || '₹',
+          });
+        }
+      });
+      list.sort((a, b) => a.name.localeCompare(b.name));
+      setPublicStores(list);
+    } catch {} finally {
+      setLoadingStores(false);
+    }
+  };
+
+  // Close menus on click outside
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
       if (menuRef.current && !menuRef.current.contains(event.target as Node)) {
         setIsMenuOpen(false);
       }
+      if (storeMenuRef.current && !storeMenuRef.current.contains(event.target as Node)) {
+        setIsStoreMenuOpen(false);
+      }
     };
-    if (isMenuOpen) {
+    if (isMenuOpen || isStoreMenuOpen) {
       document.addEventListener('mousedown', handleClickOutside);
     }
     return () => {
       document.removeEventListener('mousedown', handleClickOutside);
     };
-  }, [isMenuOpen]);
+  }, [isMenuOpen, isStoreMenuOpen]);
 
   const handleSelect = (view: AppNavView) => {
     soundEffects.playButtonClick();
@@ -143,13 +204,106 @@ export const Header: React.FC<HeaderProps> = ({
                   </span>
                 </div>
                 <p className="text-[11px] text-slate-400 hidden sm:block truncate max-w-xs font-medium">
-                  {shopSettings?.tagline || 'High-Speed Document Printing & Counter Kiosk'}
+                  {shopSettings?.tagline || 'Document Printing'}
                 </p>
               </div>
             </div>
 
-            {/* Center / Right: Interactive Menu + Quick Track + Theme Toggle */}
-            <div className="flex items-center space-x-2 sm:space-x-3">
+            {/* Center / Right: Store Switcher + Interactive Menu + Quick Track + Theme Toggle */}
+            <div className="flex items-center space-x-2 sm:space-x-2.5">
+              {/* Multi-Store Switcher */}
+              {onSelectShop && currentView !== 'owner' && currentView !== 'super-admin' && (
+                <div className="relative" ref={storeMenuRef}>
+                  <button
+                    id="header-store-switcher-btn"
+                    type="button"
+                    onClick={() => {
+                      const next = !isStoreMenuOpen;
+                      setIsStoreMenuOpen(next);
+                      if (next) loadPublicStores();
+                    }}
+                    className={`flex items-center space-x-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer border ${
+                      isStoreMenuOpen
+                        ? 'bg-amber-400 text-slate-950 border-amber-300'
+                        : 'bg-slate-800/90 hover:bg-slate-800 text-slate-100 border-slate-700/80'
+                    }`}
+                    title="Switch Print Store"
+                  >
+                    <Store className={`w-3.5 h-3.5 shrink-0 ${isStoreMenuOpen ? 'text-slate-950' : 'text-amber-300'}`} />
+                    <span className="truncate max-w-[90px] sm:max-w-[140px]">
+                      {activeShopSlug ? shopName : 'All Stores'}
+                    </span>
+                    <ChevronDown className={`w-3 h-3 shrink-0 transition-transform ${isStoreMenuOpen ? 'rotate-180' : ''}`} />
+                  </button>
+
+                  {isStoreMenuOpen && (
+                    <div className="absolute right-0 mt-2 w-72 bg-slate-900 border border-slate-700/80 rounded-2xl shadow-2xl p-2 z-50">
+                      <div className="px-3 py-1.5 border-b border-slate-800 mb-1 flex items-center justify-between">
+                        <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                          Switch Store
+                        </span>
+                        {loadingStores && (
+                          <span className="text-[10px] text-slate-400">Loading...</span>
+                        )}
+                      </div>
+
+                      <div className="max-h-64 overflow-y-auto space-y-1">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            soundEffects.playButtonClick();
+                            onSelectShop('');
+                            setIsStoreMenuOpen(false);
+                          }}
+                          className={`w-full flex items-center justify-between p-2.5 rounded-xl text-left text-xs transition-colors cursor-pointer ${
+                            !activeShopSlug
+                              ? 'bg-indigo-600/30 text-white border border-indigo-500/40 font-bold'
+                              : 'hover:bg-slate-800 text-slate-200 font-medium'
+                          }`}
+                        >
+                          <span>Main COPY Hub</span>
+                          {!activeShopSlug && <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />}
+                        </button>
+
+                        {publicStores.map((st) => {
+                          const isActive = activeShopSlug.toLowerCase() === st.slug.toLowerCase();
+                          return (
+                            <button
+                              key={st.id || st.slug}
+                              type="button"
+                              onClick={() => {
+                                soundEffects.playButtonClick();
+                                onSelectShop(st.slug);
+                                setIsStoreMenuOpen(false);
+                              }}
+                              className={`w-full flex items-center justify-between p-2.5 rounded-xl text-left text-xs transition-colors cursor-pointer ${
+                                isActive
+                                  ? 'bg-indigo-600/30 text-white border border-indigo-500/40 font-bold'
+                                  : 'hover:bg-slate-800 text-slate-200'
+                              }`}
+                            >
+                              <div className="min-w-0 pr-2">
+                                <div className="font-bold truncate">{st.name}</div>
+                                {st.address && (
+                                  <div className="text-[10px] text-slate-400 truncate">{st.address}</div>
+                                )}
+                              </div>
+                              {isActive && <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />}
+                            </button>
+                          );
+                        })}
+
+                        {!loadingStores && publicStores.length === 0 && (
+                          <div className="px-3 py-2 text-[11px] text-slate-400">
+                            No active stores available.
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+
               {/* Top Banner Menu Dropdown Trigger */}
               <div className="relative" ref={menuRef}>
                 <button
@@ -175,13 +329,7 @@ export const Header: React.FC<HeaderProps> = ({
 
                 {/* Floating Menu Popover */}
                 {isMenuOpen && (
-                  <div className="absolute right-0 sm:left-0 sm:right-auto mt-2 w-72 sm:w-80 bg-slate-900 border border-slate-700/80 rounded-2xl shadow-2xl p-2 z-50 animate-in fade-in zoom-in-95 duration-150">
-                    <div className="px-3 py-2 border-b border-slate-800 mb-1">
-                      <span className="text-[10px] font-black uppercase tracking-wider text-slate-400">
-                        Quick Navigation &amp; Help
-                      </span>
-                    </div>
-
+                  <div className="absolute right-0 sm:left-0 sm:right-auto mt-2 w-64 bg-slate-900 border border-slate-700/80 rounded-2xl shadow-2xl p-2 z-50 animate-in fade-in zoom-in-95 duration-150">
                     <div className="space-y-1">
                       {/* Option 1: Upload Kiosk */}
                       <button
@@ -196,18 +344,10 @@ export const Header: React.FC<HeaderProps> = ({
                             : 'hover:bg-slate-800/80 text-slate-200 hover:text-white'
                         }`}
                       >
-                        <div className="w-9 h-9 rounded-xl bg-indigo-500/20 text-indigo-400 border border-indigo-500/30 flex items-center justify-center shrink-0">
+                        <div className="w-8 h-8 rounded-xl bg-indigo-500/20 text-indigo-400 border border-indigo-500/30 flex items-center justify-center shrink-0">
                           <UploadCloud className="w-4 h-4" />
                         </div>
-                        <div className="min-w-0 flex-1">
-                          <div className="text-xs font-bold text-white flex items-center justify-between">
-                            <span>Upload Kiosk</span>
-                            <span className="text-[10px] font-semibold text-emerald-400">Instant</span>
-                          </div>
-                          <p className="text-[11px] text-slate-400 truncate">
-                            Upload documents &amp; configure printing
-                          </p>
-                        </div>
+                        <span className="text-xs font-bold text-white">Upload Files</span>
                       </button>
 
                       {/* Option 2: WhatsApp & Email Support */}
@@ -219,18 +359,10 @@ export const Header: React.FC<HeaderProps> = ({
                         }}
                         className="w-full flex items-center space-x-3 p-2.5 rounded-xl text-left hover:bg-slate-800/80 text-slate-200 hover:text-white transition-colors cursor-pointer"
                       >
-                        <div className="w-9 h-9 rounded-xl bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 flex items-center justify-center shrink-0">
+                        <div className="w-8 h-8 rounded-xl bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 flex items-center justify-center shrink-0">
                           <MessageCircle className="w-4 h-4" />
                         </div>
-                        <div className="min-w-0 flex-1">
-                          <div className="text-xs font-bold text-white flex items-center justify-between">
-                            <span>WhatsApp &amp; Email</span>
-                            <span className="text-[10px] font-semibold text-amber-300">Support</span>
-                          </div>
-                          <p className="text-[11px] text-slate-400 truncate">
-                            Chat on WhatsApp or email the shop
-                          </p>
-                        </div>
+                        <span className="text-xs font-bold text-white">WhatsApp &amp; Email</span>
                       </button>
 
                       {/* Option 3: Track Option */}
@@ -242,18 +374,10 @@ export const Header: React.FC<HeaderProps> = ({
                         }}
                         className="w-full flex items-center space-x-3 p-2.5 rounded-xl text-left hover:bg-slate-800/80 text-slate-200 hover:text-white transition-colors cursor-pointer"
                       >
-                        <div className="w-9 h-9 rounded-xl bg-amber-500/20 text-amber-300 border border-amber-500/30 flex items-center justify-center shrink-0">
+                        <div className="w-8 h-8 rounded-xl bg-amber-500/20 text-amber-300 border border-amber-500/30 flex items-center justify-center shrink-0">
                           <Search className="w-4 h-4" />
                         </div>
-                        <div className="min-w-0 flex-1">
-                          <div className="text-xs font-bold text-white flex items-center justify-between">
-                            <span>Track Order Status</span>
-                            <span className="text-[10px] font-semibold text-indigo-300">4-Digit</span>
-                          </div>
-                          <p className="text-[11px] text-slate-400 truncate">
-                            Track live status with your 4-digit code
-                          </p>
-                        </div>
+                        <span className="text-xs font-bold text-white">Track Order Status</span>
                       </button>
                     </div>
                   </div>
@@ -338,10 +462,10 @@ export const Header: React.FC<HeaderProps> = ({
             </div>
 
             <h3 className="text-lg font-black text-slate-900 dark:text-slate-100">
-              Shop Support &amp; Counter Help
+              {shopName} Support
             </h3>
-            <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 mb-5 leading-relaxed">
-              Contact <strong className="text-slate-900 dark:text-slate-100">{shopName}</strong> directly via WhatsApp or Email for instant assistance with your printouts.
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 mb-5">
+              Reach out via WhatsApp, email, or phone.
             </p>
 
             <div className="space-y-3">
@@ -469,10 +593,10 @@ export const Header: React.FC<HeaderProps> = ({
               Order Tracker
             </span>
             <h3 className="text-xl font-black text-slate-900 dark:text-slate-100 mb-1">
-              Track Your Print Status
+              Track Print Order
             </h3>
-            <p className="text-xs text-slate-500 dark:text-slate-400 mb-6 leading-relaxed">
-              Enter the 4-digit code generated when you uploaded your files to view live progress and pickup ticket.
+            <p className="text-xs text-slate-500 dark:text-slate-400 mb-6">
+              Enter your 4-digit order code.
             </p>
 
             <form onSubmit={handleModalTrackSubmit} className="space-y-4">

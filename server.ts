@@ -36,6 +36,7 @@ import {
   DEFAULT_SUPER_ADMIN_PIN,
   syncShopsWithFirestore,
   clearLocalShops,
+  getPublicActiveShops,
 } from './server/shopsStore.ts';
 import {
   resetFirestoreTestData,
@@ -46,7 +47,12 @@ import {
   lookupPersistentJob,
   getPersistentSuperAdminContact,
   savePersistentSuperAdminContact,
+  savePersistentPrintDispatch,
+  getPersistentPrintDispatchById,
+  listPersistentPrintDispatchesForShop,
+  updatePersistentPrintDispatch,
 } from './server/firestoreDb.ts';
+import { createStarterPrinters, resolveShopPrinters } from './src/utils/printerDefaults.ts';
 import {
   getDemoModeState,
   resetDemoModeState,
@@ -170,6 +176,35 @@ export async function createExpressApp() {
     });
   });
 
+  // Track live Print Station heartbeats in memory for sub-second status checks
+  const liveStationHeartbeats = new Map<string, { pcName?: string; platform?: string; agentVersion?: string; lastHeartbeatAt: string }>();
+  const inMemoryDispatches = new Map<string, any>();
+
+  const computePrintStationStatus = (tenant: any) => {
+    const key = String(tenant?.slug || tenant?.id || '').toLowerCase();
+    const memHb = liveStationHeartbeats.get(key) || liveStationHeartbeats.get(String(tenant?.id || '').toLowerCase());
+    const stored = tenant?.printStationStatus || tenant?.settings?.printStationStatus;
+    const lastHbStr = memHb?.lastHeartbeatAt || stored?.lastHeartbeatAt;
+    const isFresh = lastHbStr ? (Date.now() - new Date(lastHbStr).getTime()) < 25000 : false;
+    return {
+      connected: isFresh,
+      pcName: memHb?.pcName || stored?.pcName,
+      platform: memHb?.platform || stored?.platform,
+      agentVersion: memHb?.agentVersion || stored?.agentVersion,
+      lastHeartbeatAt: lastHbStr,
+    };
+  };
+
+  // Sanitized public list of active stores for customer switcher
+  app.get('/api/shops/public', async (_req, res) => {
+    try {
+      const shops = await getPublicActiveShops();
+      res.json({ success: true, shops });
+    } catch (err: any) {
+      res.status(500).json({ success: false, error: err.message || 'Failed to load stores', shops: [] });
+    }
+  });
+
   // Shop Settings Endpoints (Cloud SQL backed with multi-shop tenant support)
   app.get('/api/settings', async (req, res) => {
     try {
@@ -180,8 +215,17 @@ export async function createExpressApp() {
         const tenant = await getShopBySlugOrIdAsync(shopSlug);
         if (tenant) {
           const { ownerPin, ...publicSettings } = tenant.settings;
+          const printers = resolveShopPrinters(tenant.settings?.printers || tenant.printers);
+          const defaultPrinterId =
+            tenant.settings?.defaultPrinterId ||
+            tenant.defaultPrinterId ||
+            printers.find((p) => p.isDefault)?.id ||
+            printers[0]?.id;
           return res.json({
             ...publicSettings,
+            printers,
+            defaultPrinterId,
+            printStationStatus: computePrintStationStatus(tenant),
             shopName: tenant.settings?.shopName || tenant.name || 'COPY',
             shopId: tenant.id,
             shopSlug: tenant.slug,
@@ -189,7 +233,7 @@ export async function createExpressApp() {
             isSuspended: tenant.status === 'suspended',
             suspensionReason:
               tenant.suspensionReason ||
-              (tenant.status === 'suspended' ? 'THE SUPER ADMIN HAS STOPPED YOUR SERVICE' : undefined),
+              (tenant.status === 'suspended' ? 'This store account is currently paused. Contact support to reactivate.' : undefined),
             isTrial: tenant.isTrial,
             isTrialExpired: tenant.isTrialExpired,
             daysLeftInTrial: tenant.daysLeftInTrial,
@@ -204,8 +248,11 @@ export async function createExpressApp() {
       // Default platform settings when no explicit shop is specified
       const settings = await getShopSettings();
       const { ownerPin, ...publicSettings } = settings;
+      const printers = resolveShopPrinters(settings.printers);
       res.json({
         ...publicSettings,
+        printers,
+        defaultPrinterId: settings.defaultPrinterId || printers[0]?.id,
         shopName: 'COPY',
         hasPin: Boolean(ownerPin),
         contactAdmin,
@@ -228,7 +275,7 @@ export async function createExpressApp() {
           success: true,
           isSuperAdmin: true,
           redirect: 'super-admin',
-          message: 'Super Admin master key authorized. Redirecting to Super Admin Console.',
+          message: 'Authorized.',
         });
       }
 
@@ -237,7 +284,7 @@ export async function createExpressApp() {
       if (allShops.length === 0) {
         return res.status(404).json({
           success: false,
-          error: 'No shops currently exist in the Super Admin panel. Please generate a shop first in Super Admin.',
+          error: 'No active stores configured yet.',
         });
       }
 
@@ -265,7 +312,7 @@ export async function createExpressApp() {
       if (!tenant) {
         return res.status(401).json({
           success: false,
-          error: 'Incorrect Operator PIN. No registered shop matches this PIN. Please enter your authentic shop PIN.',
+          error: 'Invalid PIN. Check your store PIN and try again.',
         });
       }
 
@@ -277,11 +324,10 @@ export async function createExpressApp() {
           shopStatus: 'suspended',
           shopName: tenant.name,
           shopSlug: tenant.slug,
-          error: 'THE SUPER ADMIN HAS STOPPED YOUR SERVICE',
-          message:
-            'THE SUPER ADMIN HAS STOPPED YOUR SERVICE: Access to the owner desk, order processing, and printing operations for this shop has been disabled by the Super Admin.',
+          error: 'Account Paused',
+          message: 'This store account is currently paused. Contact support to reactivate.',
           suspensionReason:
-            tenant.suspensionReason || 'THE SUPER ADMIN HAS STOPPED YOUR SERVICE',
+            tenant.suspensionReason || 'This store account is currently paused. Contact support to reactivate.',
         });
       }
 
@@ -289,7 +335,7 @@ export async function createExpressApp() {
       if (!configuredPin) {
         return res.status(400).json({
           success: false,
-          error: `No Owner PIN configured for ${tenant.name}. Please set an Owner PIN in the Super Admin panel.`,
+          error: `No PIN configured for ${tenant.name}. Contact support.`,
         });
       }
 
@@ -303,8 +349,8 @@ export async function createExpressApp() {
           const contactAdmin = getSuperAdminContact();
           const trialDays = tenant.trialDurationDays || (tenant.plan === 'four_day_trial' ? 4 : 7);
           const trialMsg = trialDays === 4
-            ? 'Your four-day free plan has ended. Contact the super admin to activate your subscription plan.'
-            : 'Your 7-day free trial session is expired. If you love the service, contact with the admin to activate your subscription plan.';
+            ? 'Your 4-day free trial has ended. Contact support to activate a plan.'
+            : 'Your free trial has ended. Contact support to choose a plan and continue.';
 
           return res.status(403).json({
             success: false,
@@ -344,7 +390,7 @@ export async function createExpressApp() {
       } else {
         res.status(401).json({
           success: false,
-          error: `Incorrect Owner PIN for ${tenant.name}. Please enter the authentic PIN set for this shop.`,
+          error: `Incorrect PIN for ${tenant.name}. Please try again.`,
         });
       }
     } catch (err: any) {
@@ -433,9 +479,9 @@ export async function createExpressApp() {
     const { pin } = req.body;
     const isValid = verifySuperAdminPin(pin);
     if (isValid) {
-      res.json({ success: true, message: 'Super Admin Access Authorized' });
+      res.json({ success: true, message: 'Authorized' });
     } else {
-      res.status(401).json({ success: false, error: 'Invalid Super Admin Key.' });
+      res.status(401).json({ success: false, error: 'Invalid access PIN.' });
     }
   });
 
@@ -537,8 +583,8 @@ export async function createExpressApp() {
         isSuspended: updated.status === 'suspended',
         message:
           updated.status === 'suspended'
-            ? `Shop system for "${updated.name}" has been DISABLED / SERVICE STOPPED.`
-            : `Shop system for "${updated.name}" has been ACTIVATED.`,
+            ? `Store "${updated.name}" paused.`
+            : `Store "${updated.name}" activated.`,
       });
     } catch (err: any) {
       res.status(400).json({ error: err.message || 'Failed to toggle shop status' });
@@ -942,7 +988,7 @@ export async function createExpressApp() {
     const { pin, resetTestJobs = true, resetTestShops = false, shopSlugOrId } = req.body || {};
     const isValid = verifySuperAdminPin(pin);
     if (!isValid) {
-      return res.status(401).json({ success: false, error: 'Unauthorized. Invalid Super Admin Key.' });
+      return res.status(401).json({ success: false, error: 'Unauthorized. Invalid access PIN.' });
     }
 
     try {
@@ -991,7 +1037,7 @@ export async function createExpressApp() {
   const handleUpdateSuperAdminContact = async (req: any, res: any) => {
     const { pin, name, phone, email, whatsappNumber, serviceProviderTitle, customNote } = req.body;
     if (pin && !verifySuperAdminPin(pin)) {
-      return res.status(401).json({ success: false, error: 'Unauthorized. Invalid Super Admin PIN.' });
+      return res.status(401).json({ success: false, error: 'Unauthorized. Invalid access PIN.' });
     }
     try {
       const contactObj = {
@@ -999,7 +1045,7 @@ export async function createExpressApp() {
         phone: phone || '',
         email: email || '',
         whatsappNumber: whatsappNumber || phone || '',
-        serviceProviderTitle: serviceProviderTitle || 'Platform Service Provider & Super Admin',
+        serviceProviderTitle: serviceProviderTitle || 'Platform Support',
         customNote: customNote || '',
       };
       const updated = updateSuperAdminContact(contactObj);
@@ -1008,7 +1054,7 @@ export async function createExpressApp() {
       } catch (fsErr) {
         console.warn('Persistent contact save notice:', fsErr);
       }
-      res.json({ success: true, contact: updated, message: 'Super admin contact details updated successfully!' });
+      res.json({ success: true, contact: updated, message: 'Contact details saved.' });
     } catch (err: any) {
       res.status(500).json({ success: false, error: err.message || 'Failed to update contact' });
     }
@@ -1140,7 +1186,7 @@ export async function createExpressApp() {
       const tenantShop = targetShopSlug ? await getShopBySlugOrIdAsync(targetShopSlug) : null;
       if (tenantShop && tenantShop.status === 'suspended') {
         return res.status(403).json({
-          error: 'THE SUPER ADMIN HAS STOPPED YOUR SERVICE: Document uploads and printing are paused for this shop.',
+          error: 'Online print uploads are currently paused for this store.',
           isSuspended: true,
           shopStatus: 'suspended',
         });
@@ -1971,6 +2017,471 @@ export async function createExpressApp() {
       console.error('Analytics error:', err);
       res.status(500).json({ error: err.message || 'Analytics failed' });
     }
+  });
+
+  // ==============================================================
+  // MULTI-PRINTER REGISTRY & HARDWARE PRINT DISPATCH ROUTES
+  // ==============================================================
+
+  async function resolveAuthorizedShop(shopSlugOrId: string, providedPin: string) {
+    const cleanShop = String(shopSlugOrId || '').trim();
+    const cleanPin = String(providedPin || '').trim();
+    if (!cleanShop) return { errorStatus: 400, error: 'Missing shop identifier.' };
+
+    const tenant = await getShopBySlugOrIdAsync(cleanShop);
+    if (!tenant) return { errorStatus: 404, error: 'Shop not found.' };
+
+    const configuredPin = String(tenant.settings?.ownerPin || tenant.ownerPin || '').trim();
+    if (!configuredPin || !cleanPin || cleanPin !== configuredPin) {
+      return { errorStatus: 401, error: 'Unauthorized. Valid shop Owner PIN is required.' };
+    }
+    return { tenant };
+  }
+
+  // Get registered printing devices + Print Station online status for a shop
+  app.get('/api/printers', async (req, res) => {
+    try {
+      const shopSlug = String(req.query.shop || req.headers['x-shop-slug'] || '').trim();
+      if (!shopSlug) {
+        const printers = createStarterPrinters();
+        return res.json({
+          success: true,
+          printers,
+          defaultPrinterId: printers[0].id,
+          printStationStatus: { connected: false },
+        });
+      }
+
+      const tenant = await getShopBySlugOrIdAsync(shopSlug);
+      if (!tenant) {
+        return res.status(404).json({ success: false, error: 'Shop not found' });
+      }
+
+      const printers = resolveShopPrinters(tenant.settings?.printers || tenant.printers);
+      const defaultPrinterId =
+        tenant.settings?.defaultPrinterId ||
+        tenant.defaultPrinterId ||
+        printers.find((p) => p.isDefault)?.id ||
+        printers[0]?.id;
+
+      res.json({
+        success: true,
+        printers,
+        defaultPrinterId,
+        printStationStatus: computePrintStationStatus(tenant),
+      });
+    } catch (err: any) {
+      res.status(500).json({ success: false, error: err.message || 'Failed to load printers' });
+    }
+  });
+
+  // Update / save shop printing devices (Owner authenticated)
+  app.post('/api/printers', async (req, res) => {
+    try {
+      const shopSlug = String(req.body?.shopSlug || req.query.shop || req.headers['x-shop-slug'] || '').trim();
+      const pin = String(req.body?.pin || req.headers['x-owner-pin'] || '').trim();
+      const authResult = await resolveAuthorizedShop(shopSlug, pin);
+      if ('error' in authResult) {
+        return res.status(authResult.errorStatus).json({ success: false, error: authResult.error });
+      }
+
+      const rawPrinters = Array.isArray(req.body?.printers) ? req.body.printers : [];
+      if (rawPrinters.length === 0) {
+        return res.status(400).json({ success: false, error: 'At least one printing device is required.' });
+      }
+
+      const sanitizedPrinters = rawPrinters.slice(0, 12).map((p: any, idx: number) => ({
+        id: String(p.id || `printer_${Date.now()}_${idx}`).replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 64),
+        name: String(p.name || `Printer ${idx + 1}`).trim().slice(0, 80),
+        systemPrinterName: String(p.systemPrinterName || p.name || `Printer_${idx + 1}`).trim().slice(0, 120),
+        type: ['laser_bw', 'inkjet_color', 'glossy_photo', 'heavy_stock', 'multifunction'].includes(p.type)
+          ? p.type
+          : 'laser_bw',
+        paperSizes: Array.isArray(p.paperSizes) ? p.paperSizes : ['A4'],
+        isDefault: Boolean(p.isDefault),
+        isOnline: Boolean(p.isOnline),
+        supportsDuplex: Boolean(p.supportsDuplex),
+        lastSeenAt: p.lastSeenAt,
+      }));
+
+      let defaultPrinterId = String(req.body?.defaultPrinterId || '').trim();
+      if (!sanitizedPrinters.some((p: any) => p.id === defaultPrinterId)) {
+        const markedDefault = sanitizedPrinters.find((p: any) => p.isDefault);
+        defaultPrinterId = markedDefault ? markedDefault.id : sanitizedPrinters[0].id;
+      }
+      sanitizedPrinters.forEach((p: any) => {
+        p.isDefault = p.id === defaultPrinterId;
+      });
+
+      const updated = await updateShop(authResult.tenant.slug, {
+        printers: sanitizedPrinters,
+        defaultPrinterId,
+        settingsUpdates: {
+          printers: sanitizedPrinters,
+          defaultPrinterId,
+        },
+      });
+
+      res.json({
+        success: true,
+        printers: updated?.settings?.printers || sanitizedPrinters,
+        defaultPrinterId,
+      });
+    } catch (err: any) {
+      res.status(500).json({ success: false, error: err.message || 'Failed to save printers' });
+    }
+  });
+
+  // Auto-sync physical OS printers & heartbeat from Counter PC Print Station Connector
+  app.post('/api/printers/sync', async (req, res) => {
+    try {
+      const shopSlug = String(req.body?.shopSlug || req.query.shop || req.headers['x-shop-slug'] || '').trim();
+      const pin = String(req.body?.pin || req.headers['x-owner-pin'] || '').trim();
+      const authResult = await resolveAuthorizedShop(shopSlug, pin);
+      if ('error' in authResult) {
+        return res.status(authResult.errorStatus).json({ success: false, error: authResult.error });
+      }
+
+      const tenant = authResult.tenant;
+      const nowIso = new Date().toISOString();
+      const pcName = String(req.body?.pcName || 'Counter PC').trim().slice(0, 80);
+      const platform = String(req.body?.platform || 'win32').trim().slice(0, 32);
+      const agentVersion = String(req.body?.agentVersion || '1.0.0').trim().slice(0, 24);
+      const discovered = Array.isArray(req.body?.discoveredPrinters) ? req.body.discoveredPrinters : [];
+
+      const stationStatus = {
+        connected: true,
+        pcName,
+        platform,
+        agentVersion,
+        lastHeartbeatAt: nowIso,
+      };
+      liveStationHeartbeats.set(tenant.slug.toLowerCase(), stationStatus);
+      liveStationHeartbeats.set(tenant.id.toLowerCase(), stationStatus);
+
+      let currentPrinters = Array.isArray(tenant.settings?.printers) && tenant.settings.printers.length > 0
+        ? [...tenant.settings.printers]
+        : [];
+
+      // Check if existing printers are still starter placeholders that haven't been seen on real OS hardware
+      const isOnlyUnseenStarters =
+        currentPrinters.length > 0 &&
+        currentPrinters.every((p) => !p.lastSeenAt && ['printer_1_laser', 'printer_2_glossy', 'printer_3_copier'].includes(p.id));
+
+      if (discovered.length > 0) {
+        if (isOnlyUnseenStarters || currentPrinters.length === 0) {
+          // Replace starter placeholders with the real hardware printers detected on the shop's counter PC
+          currentPrinters = discovered.slice(0, 10).map((dp: any, idx: number) => {
+            const sysName = String(dp.systemPrinterName || dp.name || `Printer ${idx + 1}`).trim();
+            const lower = sysName.toLowerCase();
+            const inferredType =
+              lower.includes('photo') || lower.includes('l805') || lower.includes('l1800') || lower.includes('pixma')
+                ? 'glossy_photo'
+                : lower.includes('color') || lower.includes('ink') || lower.includes('ecotank')
+                ? 'inkjet_color'
+                : lower.includes('a3') || lower.includes('mfp') || lower.includes('xerox')
+                ? 'multifunction'
+                : 'laser_bw';
+            return {
+              id: `os_${sysName.toLowerCase().replace(/[^a-z0-9]+/g, '_').slice(0, 40)}_${idx}`,
+              name: sysName,
+              systemPrinterName: sysName,
+              type: inferredType,
+              paperSizes: ['A4', 'Letter', 'Legal'],
+              isDefault: Boolean(dp.isDefault) || idx === 0,
+              isOnline: dp.isOnline !== false,
+              supportsDuplex: false,
+              lastSeenAt: nowIso,
+            };
+          });
+        } else {
+          // Merge online status & append any newly plugged printers
+          const discoveredNames = new Set(
+            discovered.map((d: any) => String(d.systemPrinterName || '').trim().toLowerCase())
+          );
+          currentPrinters = currentPrinters.map((existing) => {
+            const match = discovered.find(
+              (d: any) =>
+                String(d.systemPrinterName || '').trim().toLowerCase() ===
+                String(existing.systemPrinterName || '').trim().toLowerCase()
+            );
+            if (match) {
+              return { ...existing, isOnline: match.isOnline !== false, lastSeenAt: nowIso };
+            }
+            return { ...existing, isOnline: false };
+          });
+
+          for (const dp of discovered.slice(0, 10)) {
+            const sysName = String(dp.systemPrinterName || '').trim();
+            if (!sysName) continue;
+            const exists = currentPrinters.some(
+              (p) => String(p.systemPrinterName || '').trim().toLowerCase() === sysName.toLowerCase()
+            );
+            if (!exists && discoveredNames.has(sysName.toLowerCase())) {
+              currentPrinters.push({
+                id: `os_${sysName.toLowerCase().replace(/[^a-z0-9]+/g, '_').slice(0, 40)}_${Date.now().toString(36)}`,
+                name: sysName,
+                systemPrinterName: sysName,
+                type: 'laser_bw',
+                paperSizes: ['A4', 'Letter'],
+                isDefault: false,
+                isOnline: dp.isOnline !== false,
+                supportsDuplex: false,
+                lastSeenAt: nowIso,
+              });
+            }
+          }
+        }
+      }
+
+      const defaultPrinterId =
+        currentPrinters.find((p) => p.isDefault)?.id ||
+        currentPrinters[0]?.id ||
+        tenant.defaultPrinterId;
+
+      await updateShop(tenant.slug, {
+        printers: currentPrinters,
+        defaultPrinterId,
+        printStationStatus: stationStatus,
+        settingsUpdates: {
+          printers: currentPrinters,
+          defaultPrinterId,
+          printStationStatus: stationStatus,
+        },
+      });
+
+      res.json({
+        success: true,
+        printers: currentPrinters,
+        defaultPrinterId,
+        printStationStatus: stationStatus,
+      });
+    } catch (err: any) {
+      res.status(500).json({ success: false, error: err.message || 'Failed to sync printers' });
+    }
+  });
+
+  // Create a direct Print Dispatch targeting a specific printer for an OTP job
+  app.post('/api/print-dispatch', async (req, res) => {
+    try {
+      const shopSlug = String(req.body?.shopSlug || req.query.shop || req.headers['x-shop-slug'] || '').trim();
+      const pin = String(req.body?.pin || req.headers['x-owner-pin'] || '').trim();
+      const authResult = await resolveAuthorizedShop(shopSlug, pin);
+      if ('error' in authResult) {
+        return res.status(authResult.errorStatus).json({ success: false, error: authResult.error });
+      }
+
+      const tenant = authResult.tenant;
+      const { jobId, otp, printerId, files, settings } = req.body || {};
+      if (!jobId || !Array.isArray(files) || files.length === 0) {
+        return res.status(400).json({ success: false, error: 'jobId and files are required to dispatch a print.' });
+      }
+
+      const printers = resolveShopPrinters(tenant.settings?.printers || tenant.printers);
+      const selectedPrinter =
+        printers.find((p) => p.id === printerId) ||
+        printers.find((p) => p.id === tenant.settings?.defaultPrinterId) ||
+        printers[0];
+
+      const nowIso = new Date().toISOString();
+      const dispatchId = `dispatch_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
+      const dispatchObj = {
+        id: dispatchId,
+        jobId: String(jobId),
+        otp: String(otp || ''),
+        shopId: tenant.id,
+        shopSlug: tenant.slug,
+        printerId: selectedPrinter.id,
+        printerName: selectedPrinter.name,
+        systemPrinterName: selectedPrinter.systemPrinterName || selectedPrinter.name,
+        files: files.map((f: any) => ({
+          id: f.id,
+          originalName: f.originalName,
+          mimeType: f.mimeType,
+          size: f.size,
+          storedFilename: f.storedFilename,
+          pageCount: f.pageCount,
+          url: f.url,
+          downloadUrl: f.downloadUrl || `/api/files/${f.id}/download`,
+        })),
+        settings: settings || {},
+        status: 'queued',
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      };
+
+      inMemoryDispatches.set(dispatchId, dispatchObj);
+      await savePersistentPrintDispatch(dispatchObj);
+
+      const stationStatus = computePrintStationStatus(tenant);
+      res.status(201).json({
+        success: true,
+        dispatch: dispatchObj,
+        agentConnected: stationStatus.connected,
+        printStationStatus: stationStatus,
+      });
+    } catch (err: any) {
+      console.error('Print dispatch error:', err);
+      res.status(500).json({ success: false, error: err.message || 'Failed to dispatch print job' });
+    }
+  });
+
+  // Counter PC Print Station Poll Endpoint
+  app.get('/api/print-dispatch/poll', async (req, res) => {
+    try {
+      const shopSlug = String(req.query.shop || req.headers['x-shop-slug'] || '').trim();
+      const pin = String(req.query.pin || req.headers['x-owner-pin'] || '').trim();
+      const authResult = await resolveAuthorizedShop(shopSlug, pin);
+      if ('error' in authResult) {
+        return res.status(authResult.errorStatus).json({ success: false, error: authResult.error });
+      }
+
+      const tenant = authResult.tenant;
+      const pcName = String(req.query.pcName || tenant.printStationStatus?.pcName || 'Counter PC').trim();
+      const nowIso = new Date().toISOString();
+      const hb = {
+        connected: true,
+        pcName,
+        platform: tenant.printStationStatus?.platform || 'desktop',
+        agentVersion: tenant.printStationStatus?.agentVersion || '1.0.0',
+        lastHeartbeatAt: nowIso,
+      };
+      liveStationHeartbeats.set(tenant.slug.toLowerCase(), hb);
+      liveStationHeartbeats.set(tenant.id.toLowerCase(), hb);
+
+      // Collect queued dispatches from memory & Firestore
+      const firestoreQueued = await listPersistentPrintDispatchesForShop(tenant.slug, 'queued');
+      const mergedMap = new Map<string, any>();
+      for (const d of firestoreQueued) {
+        mergedMap.set(d.id, d);
+      }
+      for (const [, d] of inMemoryDispatches) {
+        if (
+          d.status === 'queued' &&
+          (String(d.shopSlug).toLowerCase() === tenant.slug.toLowerCase() || d.shopId === tenant.id)
+        ) {
+          mergedMap.set(d.id, d);
+        }
+      }
+
+      res.json({
+        success: true,
+        dispatches: Array.from(mergedMap.values()),
+      });
+    } catch (err: any) {
+      res.status(500).json({ success: false, error: err.message || 'Poll failed' });
+    }
+  });
+
+  // Check status of a single print dispatch
+  app.get('/api/print-dispatch/:id', async (req, res) => {
+    try {
+      const id = String(req.params.id || '').trim();
+      const mem = inMemoryDispatches.get(id);
+      if (mem) return res.json({ success: true, dispatch: mem });
+      const persisted = await getPersistentPrintDispatchById(id);
+      if (!persisted) return res.status(404).json({ success: false, error: 'Dispatch not found' });
+      res.json({ success: true, dispatch: persisted });
+    } catch (err: any) {
+      res.status(500).json({ success: false, error: err.message || 'Lookup failed' });
+    }
+  });
+
+  // Update dispatch progress from Counter PC Print Station ('printing' | 'completed' | 'failed')
+  app.patch('/api/print-dispatch/:id', async (req, res) => {
+    try {
+      const dispatchId = String(req.params.id || '').trim();
+      const shopSlug = String(req.body?.shopSlug || req.query.shop || req.headers['x-shop-slug'] || '').trim();
+      const pin = String(req.body?.pin || req.headers['x-owner-pin'] || '').trim();
+      const authResult = await resolveAuthorizedShop(shopSlug, pin);
+      if ('error' in authResult) {
+        return res.status(authResult.errorStatus).json({ success: false, error: authResult.error });
+      }
+
+      const { status, error } = req.body || {};
+      if (!['queued', 'printing', 'completed', 'failed'].includes(status)) {
+        return res.status(400).json({ success: false, error: 'Invalid dispatch status' });
+      }
+
+      const updates: Record<string, any> = {
+        status,
+        ...(error ? { error: String(error) } : {}),
+        ...(status === 'completed' ? { completedAt: new Date().toISOString() } : {}),
+      };
+
+      const existingMem = inMemoryDispatches.get(dispatchId);
+      if (existingMem) {
+        inMemoryDispatches.set(dispatchId, { ...existingMem, ...updates, updatedAt: new Date().toISOString() });
+      }
+
+      const updated = await updatePersistentPrintDispatch(dispatchId, updates);
+      if (updated && status === 'completed' && updated.jobId) {
+        await updatePersistentJobStatus(updated.jobId, { status: 'printed' });
+        if (localDb) {
+          try {
+            localDb.run('UPDATE print_jobs SET status = ?, printed_at = ? WHERE id = ?', [
+              'printed',
+              new Date().toISOString(),
+              updated.jobId,
+            ]);
+            saveDbToDisk();
+          } catch {}
+        }
+      }
+
+      res.json({ success: true, dispatch: updated });
+    } catch (err: any) {
+      res.status(500).json({ success: false, error: err.message || 'Failed to update dispatch status' });
+    }
+  });
+
+  // Download Print Station Agent Script & Pre-Configured Launcher for Shop Counter PC
+  app.get('/api/print-agent/script', (_req, res) => {
+    const scriptPath = path.join(process.cwd(), 'print-agent', 'print-station.mjs');
+    if (!fs.existsSync(scriptPath)) {
+      return res.status(404).json({ success: false, error: 'Print station script unavailable.' });
+    }
+    res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+    res.setHeader('Content-Disposition', 'attachment; filename="print-station.mjs"');
+    res.sendFile(scriptPath);
+  });
+
+  app.get('/api/print-agent/bat', (req, res) => {
+    const shopSlug = String(req.query.shop || '').replace(/[^a-zA-Z0-9_-]/g, '');
+    const proto = req.headers['x-forwarded-proto'] || req.protocol || 'https';
+    const host = req.headers['x-forwarded-host'] || req.get('host');
+    const serverUrl = `${proto}://${host}`;
+
+    const batContent = [
+      '@echo off',
+      'title COPY Counter Print Station',
+      'cd /d "%~dp0"',
+      'echo ======================================================',
+      'echo   COPY Counter Print Station (Multi-Printer Bridge)',
+      'echo ======================================================',
+      'where node >nul 2>nul',
+      'if %errorlevel% neq 0 (',
+      '  echo Node.js 18+ is required. Please install from https://nodejs.org',
+      '  pause',
+      '  exit /b 1',
+      ')',
+      `if not exist "print-station.mjs" (`,
+      `  echo Downloading print-station.mjs...`,
+      `  powershell -Command "Invoke-WebRequest -Uri '${serverUrl}/api/print-agent/script' -OutFile 'print-station.mjs'"`,
+      `)`,
+      shopSlug
+        ? `node print-station.mjs --server=${serverUrl} --shop=${shopSlug}`
+        : `node print-station.mjs --server=${serverUrl}`,
+      'pause',
+      '',
+    ].join('\r\n');
+
+    res.setHeader('Content-Type', 'application/x-bat; charset=utf-8');
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename="Start-Print-Station${shopSlug ? `-${shopSlug}` : ''}.bat"`
+    );
+    res.send(batContent);
   });
 
   // Guaranteed JSON 404 handler for any unmatched API route to prevent HTML fallthrough
