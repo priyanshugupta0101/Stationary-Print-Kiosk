@@ -366,7 +366,7 @@ export const OwnerDeskView: React.FC<OwnerDeskViewProps> = ({
         }
       }
 
-      // Tier 4: Peer domain fallback if running in AI Studio (e.g. ais-dev vs ais-pre)
+      // Tier 4: Peer domain fallback for preview environments
       if (!foundJob && typeof window !== 'undefined') {
         let peerHost = '';
         if (window.location.hostname.includes('ais-dev')) {

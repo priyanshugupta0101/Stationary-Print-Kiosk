@@ -170,7 +170,7 @@ export async function createExpressApp() {
   app.get('/api/health', async (_req, res) => {
     res.json({
       status: 'ok',
-      database: 'Cloud Firestore (Persistent Database: ai-studio-stationeryprints-ccfd860d-7fee-47ff-8708-acd7ab43ef59)',
+      database: 'Cloud Firestore',
       persistent: true,
       time: new Date().toISOString(),
     });
