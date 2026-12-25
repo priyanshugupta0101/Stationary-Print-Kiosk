@@ -171,7 +171,7 @@ export async function savePersistentShop(shop: ShopTenant): Promise<void> {
     const cleanShop = applyTrialCalculations(shop);
     const sanitized = JSON.parse(JSON.stringify(cleanShop));
     const docRef = doc(firestoreDb, 'shops', cleanShop.id);
-    await setDoc(docRef, sanitized, { merge: true });
+    await setDoc(docRef, sanitized);
 
     // Update in-memory cache
     if (cachedFirestoreShops) {
@@ -224,15 +224,31 @@ export async function savePersistentJob(job: any): Promise<void> {
   }
 }
 
-export async function lookupPersistentJob(otpOrIdOrPhone: string): Promise<any | null> {
+export async function lookupPersistentJob(otpOrIdOrPhone: string, shopFilter?: string): Promise<any | null> {
   const clean = otpOrIdOrPhone.trim();
   const numericOnly = clean.replace(/\D/g, '');
+  const cleanShop = (shopFilter || '').trim().toLowerCase();
+  const cleanShopNorm = cleanShop.replace(/[^a-z0-9]/g, '');
+
+  const matchesShop = (job: any): boolean => {
+    if (!cleanShop || cleanShop === 'all') return true;
+    const sSlug = (job.shopSlug || (job.settings && job.settings.shopSlug) || '').toLowerCase();
+    const sId = (job.shopId || (job.settings && job.settings.shopId) || '').toLowerCase();
+    const sSlugNorm = sSlug.replace(/[^a-z0-9]/g, '');
+    const sIdNorm = sId.replace(/[^a-z0-9]/g, '');
+    return (
+      sSlug === cleanShop ||
+      sId === cleanShop ||
+      (Boolean(cleanShopNorm) && (sSlugNorm === cleanShopNorm || sIdNorm === cleanShopNorm))
+    );
+  };
 
   try {
     // 1. Try direct ID lookup
     const directDoc = await getDoc(doc(firestoreDb, 'print_jobs', clean));
     if (directDoc.exists()) {
-      return directDoc.data();
+      const d = directDoc.data();
+      if (matchesShop(d)) return d;
     }
 
     // 2. Query by OTP
@@ -240,20 +256,22 @@ export async function lookupPersistentJob(otpOrIdOrPhone: string): Promise<any |
     const qOtp = query(
       collection(firestoreDb, 'print_jobs'),
       where('otp', '==', otpToSearch),
-      limit(5)
+      limit(15)
     );
     const snapOtp = await getDocs(qOtp);
     if (!snapOtp.empty) {
-      // Sort active jobs (pending, received) to top, then newest
-      const list = snapOtp.docs.map((d) => d.data());
-      list.sort((a, b) => {
-        const isAActive = a.status === 'pending' || a.status === 'received';
-        const isBActive = b.status === 'pending' || b.status === 'received';
-        if (isAActive && !isBActive) return -1;
-        if (!isAActive && isBActive) return 1;
-        return new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime();
-      });
-      return list[0];
+      // Sort active jobs (pending, received) to top, then newest, scoped to shopFilter
+      const list = snapOtp.docs.map((d) => d.data()).filter(matchesShop);
+      if (list.length > 0) {
+        list.sort((a, b) => {
+          const isAActive = a.status === 'pending' || a.status === 'received';
+          const isBActive = b.status === 'pending' || b.status === 'received';
+          if (isAActive && !isBActive) return -1;
+          if (!isAActive && isBActive) return 1;
+          return new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime();
+        });
+        return list[0];
+      }
     }
 
     // 3. Query by customerPhone if phone provided
@@ -261,11 +279,12 @@ export async function lookupPersistentJob(otpOrIdOrPhone: string): Promise<any |
       const qPhone = query(
         collection(firestoreDb, 'print_jobs'),
         where('customerPhone', '==', clean),
-        limit(5)
+        limit(10)
       );
       const snapPhone = await getDocs(qPhone);
       if (!snapPhone.empty) {
-        return snapPhone.docs[0].data();
+        const list = snapPhone.docs.map((d) => d.data()).filter(matchesShop);
+        if (list.length > 0) return list[0];
       }
     }
   } catch (err) {

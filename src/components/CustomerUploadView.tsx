@@ -29,17 +29,16 @@ import {
   Calculator,
   ChevronDown,
   ChevronUp,
-  Store,
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
-import { PrintJob, PrintSettings, ShopSettings, ShopTenant, OrientationOption, ScaleOption } from '../types';
+import { PrintJob, PrintSettings, ShopSettings, OrientationOption, ScaleOption } from '../types';
 import { soundEffects } from '../utils/soundEffects';
 import { detectPdfPageCount } from '../utils/pdfUtils';
 import { generateDocumentThumbnail } from '../utils/thumbnailGenerator';
 import { DocumentPrintPreview } from './DocumentPrintPreview';
 import { CustomerRecentJobs } from './CustomerRecentJobs';
 import { DocumentUploadSuccessAnimation } from './DocumentUploadSuccessAnimation';
-import { collection, doc, getDocs, setDoc } from 'firebase/firestore';
+import { doc, setDoc } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import { saveRecentCustomerJob } from '../utils/customerJobsStorage';
 
@@ -53,23 +52,11 @@ export interface UploadedDocItem {
   thumbnailAspectRatio?: number;
 }
 
-interface PublicStoreCard {
-  id: string;
-  slug: string;
-  name: string;
-  address?: string;
-  bwPricePerPage?: number;
-  colorPricePerPage?: number;
-  currency?: string;
-}
-
 interface CustomerUploadViewProps {
   shopSettings: ShopSettings | null;
   onJobCreated: (job: PrintJob) => void;
   onLookupCode?: (code: string) => void;
   onNavigateToDirectSend?: () => void;
-  activeShopSlug?: string;
-  onSelectShop?: (slug: string) => void;
 }
 
 export const CustomerUploadView: React.FC<CustomerUploadViewProps> = ({
@@ -77,8 +64,6 @@ export const CustomerUploadView: React.FC<CustomerUploadViewProps> = ({
   onJobCreated,
   onLookupCode,
   onNavigateToDirectSend,
-  activeShopSlug = '',
-  onSelectShop,
 }) => {
   const [uploadedDocs, setUploadedDocs] = useState<UploadedDocItem[]>([]);
   const [activePreviewDocId, setActivePreviewDocId] = useState<string>('');
@@ -101,50 +86,8 @@ export const CustomerUploadView: React.FC<CustomerUploadViewProps> = ({
   const [copiedEmail, setCopiedEmail] = useState(false);
   const [isOption2Expanded, setIsOption2Expanded] = useState(false);
   const [isSubmissionSuccess, setIsSubmissionSuccess] = useState(false);
-  const [availableStores, setAvailableStores] = useState<PublicStoreCard[]>([]);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
-
-  useEffect(() => {
-    if (activeShopSlug || shopSettings?.shopSlug) return;
-    let mounted = true;
-    const loadStores = async () => {
-      try {
-        const res = await fetch('/api/shops/public');
-        if (res.ok) {
-          const data = await res.json();
-          if (mounted && data?.success && Array.isArray(data.shops)) {
-            setAvailableStores(data.shops);
-            return;
-          }
-        }
-      } catch {}
-      try {
-        const snap = await getDocs(collection(db, 'shops'));
-        const list: PublicStoreCard[] = [];
-        snap.forEach((docSnap) => {
-          const s = docSnap.data() as ShopTenant;
-          if (s && s.status !== 'suspended' && !s.isTrialExpired) {
-            list.push({
-              id: s.id,
-              slug: s.slug,
-              name: s.settings?.shopName || s.name,
-              address: s.settings?.shopAddress || s.address,
-              bwPricePerPage: s.settings?.bwPricePerPage ?? 2,
-              colorPricePerPage: s.settings?.colorPricePerPage ?? 10,
-              currency: s.settings?.currency || '₹',
-            });
-          }
-        });
-        list.sort((a, b) => a.name.localeCompare(b.name));
-        if (mounted) setAvailableStores(list);
-      } catch {}
-    };
-    loadStores();
-    return () => {
-      mounted = false;
-    };
-  }, [activeShopSlug, shopSettings?.shopSlug]);
 
   const toggleMute = () => {
     const next = soundEffects.toggleMute();
@@ -578,46 +521,6 @@ export const CustomerUploadView: React.FC<CustomerUploadViewProps> = ({
               Upload files or send directly to receive your 4-digit code.
             </p>
           </motion.div>
-
-          {/* Store Picker on Main COPY Portal (when no store selected) */}
-          {!shopSettings?.shopSlug && onSelectShop && availableStores.length > 0 && (
-            <div className="max-w-3xl mx-auto w-full bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 shadow-2xs">
-              <div className="flex items-center justify-between mb-2.5">
-                <div className="flex items-center space-x-2">
-                  <Store className="w-4 h-4 text-indigo-600 dark:text-yellow-400" />
-                  <span className="text-xs font-extrabold text-slate-900 dark:text-slate-100 uppercase tracking-wide">
-                    Select a Print Store
-                  </span>
-                </div>
-                <span className="text-[11px] text-slate-500 dark:text-slate-400 font-medium">
-                  {availableStores.length} available
-                </span>
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2">
-                {availableStores.map((st) => (
-                  <button
-                    key={st.id || st.slug}
-                    type="button"
-                    onClick={() => {
-                      soundEffects.playOptionTick();
-                      onSelectShop(st.slug);
-                    }}
-                    className="p-2.5 rounded-xl border border-slate-200 dark:border-slate-700 hover:border-indigo-500 dark:hover:border-yellow-400 bg-slate-50 dark:bg-slate-800/70 hover:bg-indigo-50/40 dark:hover:bg-slate-800 text-left transition-all cursor-pointer flex items-center justify-between gap-2"
-                  >
-                    <div className="min-w-0">
-                      <div className="text-xs font-bold text-slate-900 dark:text-slate-100 truncate">
-                        {st.name}
-                      </div>
-                      <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
-                        B&W {st.currency || '₹'}{st.bwPricePerPage ?? 2}/pg • Color {st.currency || '₹'}{st.colorPricePerPage ?? 10}/pg
-                      </div>
-                    </div>
-                    <ArrowRight className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
 
           {/* Main Upload Box & Minimized Option 2 Container */}
           <div className="max-w-3xl mx-auto w-full space-y-4">

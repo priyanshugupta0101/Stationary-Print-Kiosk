@@ -82,6 +82,33 @@ export const OwnerSettingsView: React.FC<OwnerSettingsViewProps> = ({
   const [testUpiCopied, setTestUpiCopied] = useState(false);
 
   useEffect(() => {
+    if (!shopSettings) return;
+    setFormData({
+      shopName: shopSettings.shopName || 'COPY',
+      tagline: shopSettings.tagline || 'High-Speed Document Printing & Counter Desk',
+      currency: shopSettings.currency || '₹',
+      bwPricePerPage: shopSettings.bwPricePerPage ?? 2,
+      colorPricePerPage: shopSettings.colorPricePerPage ?? 10,
+      a3Multiplier: shopSettings.a3Multiplier ?? 2,
+      doubleSidedDiscountPercent: shopSettings.doubleSidedDiscountPercent ?? 10,
+      stapleFee: shopSettings.stapleFee ?? 5,
+      spiralFee: shopSettings.spiralFee ?? 30,
+      ownerPin: shopSettings.ownerPin || '',
+      contactPhone: shopSettings.contactPhone || '',
+      contactEmail: shopSettings.contactEmail || '',
+      whatsappNumber: shopSettings.whatsappNumber || shopSettings.contactPhone || '',
+      shopAddress: shopSettings.shopAddress || '',
+      enableOnlinePayments: shopSettings.enableOnlinePayments ?? false,
+      upiId: shopSettings.upiId || '',
+      upiPayeeName: shopSettings.upiPayeeName || shopSettings.shopName || 'COPY',
+      upiAccountType: (shopSettings.upiAccountType || 'personal') as 'personal' | 'merchant',
+    });
+    if (shopSettings.ownerPin) {
+      setPinAuth(shopSettings.ownerPin);
+    }
+  }, [shopSettings?.shopSlug, shopSettings?.shopId]);
+
+  useEffect(() => {
     if (shopSettings?.printers && shopSettings.printers.length > 0) {
       setPrintersList(shopSettings.printers);
       if (shopSettings.defaultPrinterId) {

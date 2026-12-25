@@ -84,11 +84,14 @@ export default function App() {
   const [activeShopSlug, setActiveShopSlug] = useState<string>(initialShop.slug);
   const [currentView, setCurrentView] = useState<AppNavView>(() => {
     if (typeof window !== 'undefined') {
-      const mode = new URLSearchParams(window.location.search).get('mode');
+      const params = new URLSearchParams(window.location.search);
+      const mode = params.get('mode');
+      const urlShop = (params.get('shop') || '').trim();
       if (mode === 'super-admin') return 'super-admin';
       if (mode === 'owner') return 'owner';
       if (mode === 'direct-send' || mode === 'whatsapp' || mode === 'email') return 'direct-send';
-      if (initialShop.wasReset) return 'upload';
+      // Opening a store URL without ?mode= (e.g. scanning customer QR) must open Customer Upload View
+      if (urlShop || initialShop.wasReset) return 'upload';
       const saved = sessionStorage.getItem('copy_current_view');
       if (saved === 'owner' || saved === 'super-admin' || saved === 'direct-send' || saved === 'upload') {
         return saved as AppNavView;
@@ -423,39 +426,6 @@ export default function App() {
       });
       setTimeout(() => setToastMessage(null), 3500);
     }
-  };
-
-  const handleSwitchShop = (slug: string) => {
-    const clean = slug.trim();
-    if (typeof window !== 'undefined') {
-      if (clean) {
-        sessionStorage.setItem('copy_active_shop_slug', clean);
-        localStorage.setItem(LAST_SHOP_KEY, clean);
-      } else {
-        sessionStorage.removeItem('copy_active_shop_slug');
-        localStorage.setItem(LAST_SHOP_KEY, '');
-      }
-      localStorage.setItem(LAST_ACTIVE_KEY, String(Date.now()));
-      if (window.history?.replaceState) {
-        const nextUrl = new URL(window.location.href);
-        if (clean) {
-          nextUrl.searchParams.set('shop', clean);
-        } else {
-          nextUrl.searchParams.delete('shop');
-        }
-        nextUrl.searchParams.delete('mode');
-        window.history.replaceState({}, '', nextUrl.pathname + (nextUrl.search || ''));
-      }
-    }
-    if (!clean) {
-      setShopSettings(DEFAULT_INITIAL_SETTINGS);
-    }
-    setActiveShopSlug(clean);
-    setCurrentView('upload');
-    setCustomerStage('upload');
-    setActiveCustomerJob(null);
-    fetchSettings(clean);
-    fetchPendingCount(clean);
   };
 
   // Monitor customer inactivity (>10 minutes) and automatically return to main COPY site
@@ -816,17 +786,33 @@ export default function App() {
     try {
       let foundJob: PrintJob | null = null;
 
-      // 1. Direct Firestore query
+      // 1. Direct Firestore query (scoped to active shop when present)
       try {
         const qOtp = query(
           collection(db, 'print_jobs'),
           where('otp', '==', cleanOtp),
-          limit(1)
+          limit(15)
         );
         const snap = await getDocs(qOtp);
         if (!snap.empty) {
-          const docData = snap.docs[0].data();
-          foundJob = { ...docData, id: docData.id || snap.docs[0].id } as PrintJob;
+          const cleanSlug = (activeShopSlug || '').trim().toLowerCase();
+          const cleanNorm = cleanSlug.replace(/[^a-z0-9]/g, '');
+          const candidates = snap.docs
+            .map((d) => ({ ...d.data(), id: d.data().id || d.id } as PrintJob))
+            .filter((j) => {
+              if (!cleanSlug) return true;
+              const sSlug = (j.shopSlug || j.settings?.shopSlug || '').toLowerCase();
+              const sId = (j.shopId || j.settings?.shopId || '').toLowerCase();
+              return (
+                sSlug === cleanSlug ||
+                sId === cleanSlug ||
+                (Boolean(cleanNorm) && (sSlug.replace(/[^a-z0-9]/g, '') === cleanNorm || sId.replace(/[^a-z0-9]/g, '') === cleanNorm))
+              );
+            });
+          if (candidates.length > 0) {
+            candidates.sort((a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime());
+            foundJob = candidates[0];
+          }
         }
       } catch (fsErr) {
         console.warn('Direct Firestore lookup in App notice:', fsErr);
@@ -835,7 +821,10 @@ export default function App() {
       // 2. Server API fallback with safe parsing
       if (!foundJob) {
         try {
-          const res = await fetch(`/api/jobs/lookup/${cleanOtp}`);
+          const lookupUrl = activeShopSlug
+            ? `/api/jobs/lookup/${cleanOtp}?shop=${encodeURIComponent(activeShopSlug)}`
+            : `/api/jobs/lookup/${cleanOtp}`;
+          const res = await fetch(lookupUrl);
           const text = await res.text();
           let data: any = null;
           try {
@@ -884,8 +873,6 @@ export default function App() {
         onQuickTrack={handleLookupCode}
         theme={theme}
         onToggleTheme={handleToggleTheme}
-        activeShopSlug={activeShopSlug}
-        onSelectShop={handleSwitchShop}
       />
 
       {/* Main Content Area */}
@@ -905,17 +892,47 @@ export default function App() {
                   window.history.replaceState({}, '', url.pathname + url.search);
                 }
               }}
-              onNavigateToOwner={(slug) => {
+              onNavigateToOwner={async (slug) => {
                 setActiveShopSlug(slug);
                 setIsOwnerUnlocked(true);
                 setCurrentView('owner');
                 setOwnerSubTab('desk');
                 if (typeof window !== 'undefined') {
+                  sessionStorage.setItem('copy_owner_unlocked', 'true');
+                  sessionStorage.setItem('copy_active_shop_slug', slug);
+                  sessionStorage.setItem('copy_current_view', 'owner');
                   const url = new URL(window.location.href);
                   url.searchParams.set('shop', slug);
                   url.searchParams.set('mode', 'owner');
                   window.history.replaceState({}, '', url.pathname + url.search);
                 }
+                // Hydrate owner PIN & settings cleanly for Super Admin counter access
+                try {
+                  const res = await fetch(`/api/super-admin/shops/${encodeURIComponent(slug)}`);
+                  if (res.ok) {
+                    const json = await res.json();
+                    const shop = json?.shop;
+                    const resolvedPin = String(shop?.settings?.ownerPin || shop?.ownerPin || '').trim();
+                    if (resolvedPin && typeof window !== 'undefined') {
+                      sessionStorage.setItem('copy_owner_pin', resolvedPin);
+                    }
+                    if (shop?.settings) {
+                      setShopSettings({
+                        ...DEFAULT_INITIAL_SETTINGS,
+                        ...shop.settings,
+                        ownerPin: resolvedPin || shop.settings.ownerPin,
+                        shopName: shop.name || shop.settings.shopName,
+                        shopSlug: shop.slug || slug,
+                        shopId: shop.id,
+                        printers: resolveShopPrinters(shop.settings.printers || shop.printers),
+                        defaultPrinterId: shop.settings.defaultPrinterId || shop.defaultPrinterId,
+                        printStationStatus: shop.printStationStatus || shop.settings.printStationStatus,
+                      });
+                    }
+                  }
+                } catch {}
+                fetchSettings(slug);
+                fetchPendingCount(slug);
               }}
             />
           </div>
@@ -926,8 +943,6 @@ export default function App() {
               onJobCreated={handleJobCreated}
               onLookupCode={handleLookupCode}
               onNavigateToDirectSend={() => setCurrentView('direct-send')}
-              activeShopSlug={activeShopSlug}
-              onSelectShop={handleSwitchShop}
             />
           ) : (
             activeCustomerJob && (
@@ -968,6 +983,47 @@ export default function App() {
               setCustomerStage('upload');
             }}
           />
+        ) : currentView === 'owner' && !isOwnerUnlocked ? (
+          <div className="min-h-[70vh] flex items-center justify-center p-4">
+            <div className="max-w-sm w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-7 text-center shadow-sm space-y-4">
+              <div className="w-12 h-12 rounded-2xl bg-indigo-50 dark:bg-slate-800 text-indigo-600 dark:text-yellow-400 border border-indigo-100 dark:border-slate-700 flex items-center justify-center mx-auto">
+                <Lock className="w-6 h-6" />
+              </div>
+              <div>
+                <h2 className="text-lg font-extrabold text-slate-900 dark:text-slate-100">
+                  {activeShopSlug && shopSettings?.shopName && shopSettings.shopName !== 'COPY'
+                    ? `${shopSettings.shopName} Desk Locked`
+                    : 'Counter Desk Locked'}
+                </h2>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                  Enter your store owner PIN to access orders, printers, and settings.
+                </p>
+              </div>
+              <div className="flex flex-col gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPinError(null);
+                    setShowPinModal(true);
+                  }}
+                  className="w-full py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold rounded-xl transition-colors cursor-pointer"
+                >
+                  Enter Store PIN
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowPinModal(false);
+                    setCurrentView('upload');
+                    setCustomerStage('upload');
+                  }}
+                  className="w-full py-2 text-xs font-semibold text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200 cursor-pointer"
+                >
+                  Back to Customer Portal
+                </button>
+              </div>
+            </div>
+          </div>
         ) : (
           /* Owner Portal: Filled Left Sidebar Layout on Desktop */
           <OwnerNavHeader

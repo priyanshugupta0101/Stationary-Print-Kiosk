@@ -78,7 +78,11 @@ export async function getShopSettings(): Promise<any> {
 // 2. Save Shop Settings to Firestore
 export async function updateShopSettings(newSettings: any): Promise<any> {
   const current = await getShopSettings();
-  const merged = { ...current, ...newSettings };
+  const preservedPin =
+    newSettings?.ownerPin && String(newSettings.ownerPin).trim()
+      ? String(newSettings.ownerPin).trim()
+      : current.ownerPin;
+  const merged = { ...current, ...newSettings, ownerPin: preservedPin };
   try {
     const docRef = doc(firestoreDb, 'super_admin_config', 'default_settings');
     await setDoc(docRef, merged, { merge: true });
@@ -143,9 +147,9 @@ export async function createCloudPrintJob(jobData: {
 }
 
 // 4. Lookup Print Job by OTP (Clean 4-digit code, ID, or Phone) from Firestore
-export async function lookupCloudPrintJob(target: string): Promise<CloudPrintJob | null> {
+export async function lookupCloudPrintJob(target: string, shopFilter?: string): Promise<CloudPrintJob | null> {
   try {
-    const job = await lookupPersistentJob(target);
+    const job = await lookupPersistentJob(target, shopFilter);
     return job as CloudPrintJob | null;
   } catch (err) {
     console.error('Error looking up job in Firestore:', err);

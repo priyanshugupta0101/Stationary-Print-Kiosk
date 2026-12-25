@@ -313,32 +313,52 @@ export const OwnerDeskView: React.FC<OwnerDeskViewProps> = ({
         foundJob = memMatch;
       }
 
-      // Tier 2: Direct Real-Time Firestore Query (works even if server API is down or restarting)
+      // Tier 2: Direct Real-Time Firestore Query (scoped to active shop when present)
       if (!foundJob) {
         try {
           const qOtp = query(
             collection(db, 'print_jobs'),
             where('otp', '==', code),
-            limit(5)
+            limit(15)
           );
           const snapOtp = await getDocs(qOtp);
           if (!snapOtp.empty) {
-            const list = snapOtp.docs.map(
-              (d) => ({ ...d.data(), id: d.data().id || d.id } as PrintJob)
-            );
-            list.sort((a, b) => {
-              const isAActive = a.status === 'pending' || a.status === 'received';
-              const isBActive = b.status === 'pending' || b.status === 'received';
-              if (isAActive && !isBActive) return -1;
-              if (!isAActive && isBActive) return 1;
-              return new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime();
-            });
-            foundJob = list[0];
+            const cleanSlug = (activeShopSlug || '').trim().toLowerCase();
+            const cleanNorm = cleanSlug.replace(/[^a-z0-9]/g, '');
+            const list = snapOtp.docs
+              .map((d) => ({ ...d.data(), id: d.data().id || d.id } as PrintJob))
+              .filter((j) => {
+                if (!cleanSlug) return true;
+                const sSlug = (j.shopSlug || j.settings?.shopSlug || '').toLowerCase();
+                const sId = (j.shopId || j.settings?.shopId || '').toLowerCase();
+                const sSlugNorm = sSlug.replace(/[^a-z0-9]/g, '');
+                const sIdNorm = sId.replace(/[^a-z0-9]/g, '');
+                return (
+                  sSlug === cleanSlug ||
+                  sId === cleanSlug ||
+                  (Boolean(cleanNorm) && (sSlugNorm === cleanNorm || sIdNorm === cleanNorm))
+                );
+              });
+            if (list.length > 0) {
+              list.sort((a, b) => {
+                const isAActive = a.status === 'pending' || a.status === 'received';
+                const isBActive = b.status === 'pending' || b.status === 'received';
+                if (isAActive && !isBActive) return -1;
+                if (!isAActive && isBActive) return 1;
+                return new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime();
+              });
+              foundJob = list[0];
+            }
           } else {
             // Try direct doc ID
             const directSnap = await getDoc(doc(db, 'print_jobs', code));
             if (directSnap.exists()) {
-              foundJob = { ...directSnap.data(), id: directSnap.id } as PrintJob;
+              const candidate = { ...directSnap.data(), id: directSnap.id } as PrintJob;
+              const cleanSlug = (activeShopSlug || '').trim().toLowerCase();
+              const sSlug = (candidate.shopSlug || candidate.settings?.shopSlug || '').toLowerCase();
+              if (!cleanSlug || sSlug === cleanSlug) {
+                foundJob = candidate;
+              }
             }
           }
         } catch (fsErr) {
@@ -346,10 +366,13 @@ export const OwnerDeskView: React.FC<OwnerDeskViewProps> = ({
         }
       }
 
-      // Tier 3: Local Server Endpoint with Safe Text Parsing
+      // Tier 3: Local Server Endpoint with Safe Text Parsing (scoped to active shop)
       if (!foundJob) {
         try {
-          const res = await fetch(`/api/jobs/lookup/${code}`);
+          const lookupUrl = activeShopSlug
+            ? `/api/jobs/lookup/${code}?shop=${encodeURIComponent(activeShopSlug)}`
+            : `/api/jobs/lookup/${code}`;
+          const res = await fetch(lookupUrl);
           const text = await res.text();
           let data: any = null;
           try {
@@ -711,6 +734,7 @@ export const OwnerDeskView: React.FC<OwnerDeskViewProps> = ({
             pin: ownerPin,
             printerId: selectedPrinter.id,
             files: filesToPrint,
+            requireConnected: true,
             settings: {
               ...autoSettings,
               duplex: activeJob.settings?.duplex || 'single',

@@ -78,7 +78,7 @@ Designed for scaling COPY across partner shops with centralized store onboarding
 - **Document Preview** — Verify formatting and page layout before placing an order.
 - **Flexible Print Options** — B/W or Color, copy count, paper size, orientation, scaling, and single/double-sided printing.
 - **Transparent Checkout** — Clear order summary supporting counter cash or shop UPI payments.
-- **Quick Store Switching** — Customers can easily switch between available print shops or scan a new store's QR standee.
+- **Instant QR Counter Access** — Customers scan a shop's QR standee or direct link to open that store's dedicated upload portal.
 - **Live Order Tracking** — Check progress anytime with a 4-digit pickup code.
 
 ### 🖨️ Store Owner Console

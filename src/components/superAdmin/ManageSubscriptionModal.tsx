@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   X,
   CreditCard,
@@ -51,6 +51,22 @@ export const ManageSubscriptionModal: React.FC<ManageSubscriptionModalProps> = (
   const [updating, setUpdating] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const cat: ModelCategory =
+      shop.isTrial || shop.plan === 'four_day_trial' || shop.plan === 'free_trial'
+        ? 'trial'
+        : shop.plan.startsWith('monthly_')
+        ? 'monthly'
+        : 'permanent';
+    setCategory(cat);
+    setSelectedPlan(shop.plan || 'starter');
+    setTrialDays(shop.trialDurationDays === 4 || shop.plan === 'four_day_trial' ? 4 : 7);
+    setResetStartDate(false);
+    setError(null);
+    setSuccessMsg(null);
+  }, [shop.id, isOpen]);
 
   if (!isOpen) return null;
 
@@ -128,9 +144,9 @@ export const ManageSubscriptionModal: React.FC<ManageSubscriptionModalProps> = (
         lastActiveAt: new Date().toISOString(),
       };
 
-      // 1. Direct write to Firestore
+      // 1. Direct write to Firestore (full document replacement so cleared trial/expiration fields are removed)
       const targetId = shop.id || shop.slug;
-      await setDoc(doc(db, 'shops', targetId), JSON.parse(JSON.stringify(updatedShop)), { merge: true });
+      await setDoc(doc(db, 'shops', targetId), JSON.parse(JSON.stringify(updatedShop)));
 
       // 2. Background sync to backend with safe response parsing
       try {

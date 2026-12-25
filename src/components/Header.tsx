@@ -14,26 +14,12 @@ import {
   Compass,
   ArrowRight,
   ExternalLink,
-  Store,
-  CheckCircle2,
 } from 'lucide-react';
 import { ThemeToggle } from './ThemeToggle';
-import { ShopSettings, ShopTenant } from '../types';
+import { ShopSettings } from '../types';
 import { soundEffects } from '../utils/soundEffects';
-import { collection, getDocs } from 'firebase/firestore';
-import { db } from '../lib/firebase';
 
 export type AppNavView = 'upload' | 'direct-send' | 'owner' | 'super-admin';
-
-interface PublicStoreItem {
-  id: string;
-  slug: string;
-  name: string;
-  address?: string;
-  bwPricePerPage?: number;
-  colorPricePerPage?: number;
-  currency?: string;
-}
 
 interface HeaderProps {
   currentView: AppNavView;
@@ -44,8 +30,6 @@ interface HeaderProps {
   onQuickTrack?: (code: string) => void;
   theme?: 'light' | 'dark';
   onToggleTheme?: () => void;
-  activeShopSlug?: string;
-  onSelectShop?: (slug: string) => void;
 }
 
 export const Header: React.FC<HeaderProps> = ({
@@ -57,76 +41,30 @@ export const Header: React.FC<HeaderProps> = ({
   onQuickTrack,
   theme = 'light',
   onToggleTheme,
-  activeShopSlug = '',
-  onSelectShop,
 }) => {
   const [quickCodeInput, setQuickCodeInput] = useState('');
   const [isMenuOpen, setIsMenuOpen] = useState(false);
-  const [isStoreMenuOpen, setIsStoreMenuOpen] = useState(false);
-  const [publicStores, setPublicStores] = useState<PublicStoreItem[]>([]);
-  const [loadingStores, setLoadingStores] = useState(false);
   const [isContactModalOpen, setIsContactModalOpen] = useState(false);
   const [isTrackModalOpen, setIsTrackModalOpen] = useState(false);
   const [modalTrackCode, setModalTrackCode] = useState('');
   const [copiedField, setCopiedField] = useState<string | null>(null);
 
   const menuRef = useRef<HTMLDivElement>(null);
-  const storeMenuRef = useRef<HTMLDivElement>(null);
 
-  const loadPublicStores = async () => {
-    setLoadingStores(true);
-    try {
-      const res = await fetch('/api/shops/public');
-      if (res.ok) {
-        const data = await res.json();
-        if (data?.success && Array.isArray(data.shops)) {
-          setPublicStores(data.shops);
-          setLoadingStores(false);
-          return;
-        }
-      }
-    } catch {}
-    try {
-      const snap = await getDocs(collection(db, 'shops'));
-      const list: PublicStoreItem[] = [];
-      snap.forEach((docSnap) => {
-        const s = docSnap.data() as ShopTenant;
-        if (s && s.status !== 'suspended' && !s.isTrialExpired) {
-          list.push({
-            id: s.id,
-            slug: s.slug,
-            name: s.settings?.shopName || s.name,
-            address: s.settings?.shopAddress || s.address,
-            bwPricePerPage: s.settings?.bwPricePerPage ?? 2,
-            colorPricePerPage: s.settings?.colorPricePerPage ?? 10,
-            currency: s.settings?.currency || '₹',
-          });
-        }
-      });
-      list.sort((a, b) => a.name.localeCompare(b.name));
-      setPublicStores(list);
-    } catch {} finally {
-      setLoadingStores(false);
-    }
-  };
-
-  // Close menus on click outside
+  // Close menu on click outside
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
       if (menuRef.current && !menuRef.current.contains(event.target as Node)) {
         setIsMenuOpen(false);
       }
-      if (storeMenuRef.current && !storeMenuRef.current.contains(event.target as Node)) {
-        setIsStoreMenuOpen(false);
-      }
     };
-    if (isMenuOpen || isStoreMenuOpen) {
+    if (isMenuOpen) {
       document.addEventListener('mousedown', handleClickOutside);
     }
     return () => {
       document.removeEventListener('mousedown', handleClickOutside);
     };
-  }, [isMenuOpen, isStoreMenuOpen]);
+  }, [isMenuOpen]);
 
   const handleSelect = (view: AppNavView) => {
     soundEffects.playButtonClick();
@@ -209,101 +147,8 @@ export const Header: React.FC<HeaderProps> = ({
               </div>
             </div>
 
-            {/* Center / Right: Store Switcher + Interactive Menu + Quick Track + Theme Toggle */}
+            {/* Center / Right: Interactive Menu + Quick Track + Theme Toggle */}
             <div className="flex items-center space-x-2 sm:space-x-2.5">
-              {/* Multi-Store Switcher */}
-              {onSelectShop && currentView !== 'owner' && currentView !== 'super-admin' && (
-                <div className="relative" ref={storeMenuRef}>
-                  <button
-                    id="header-store-switcher-btn"
-                    type="button"
-                    onClick={() => {
-                      const next = !isStoreMenuOpen;
-                      setIsStoreMenuOpen(next);
-                      if (next) loadPublicStores();
-                    }}
-                    className={`flex items-center space-x-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer border ${
-                      isStoreMenuOpen
-                        ? 'bg-amber-400 text-slate-950 border-amber-300'
-                        : 'bg-slate-800/90 hover:bg-slate-800 text-slate-100 border-slate-700/80'
-                    }`}
-                    title="Switch Print Store"
-                  >
-                    <Store className={`w-3.5 h-3.5 shrink-0 ${isStoreMenuOpen ? 'text-slate-950' : 'text-amber-300'}`} />
-                    <span className="truncate max-w-[90px] sm:max-w-[140px]">
-                      {activeShopSlug ? shopName : 'All Stores'}
-                    </span>
-                    <ChevronDown className={`w-3 h-3 shrink-0 transition-transform ${isStoreMenuOpen ? 'rotate-180' : ''}`} />
-                  </button>
-
-                  {isStoreMenuOpen && (
-                    <div className="absolute right-0 mt-2 w-72 bg-slate-900 border border-slate-700/80 rounded-2xl shadow-2xl p-2 z-50">
-                      <div className="px-3 py-1.5 border-b border-slate-800 mb-1 flex items-center justify-between">
-                        <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                          Switch Store
-                        </span>
-                        {loadingStores && (
-                          <span className="text-[10px] text-slate-400">Loading...</span>
-                        )}
-                      </div>
-
-                      <div className="max-h-64 overflow-y-auto space-y-1">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            soundEffects.playButtonClick();
-                            onSelectShop('');
-                            setIsStoreMenuOpen(false);
-                          }}
-                          className={`w-full flex items-center justify-between p-2.5 rounded-xl text-left text-xs transition-colors cursor-pointer ${
-                            !activeShopSlug
-                              ? 'bg-indigo-600/30 text-white border border-indigo-500/40 font-bold'
-                              : 'hover:bg-slate-800 text-slate-200 font-medium'
-                          }`}
-                        >
-                          <span>Main COPY Hub</span>
-                          {!activeShopSlug && <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />}
-                        </button>
-
-                        {publicStores.map((st) => {
-                          const isActive = activeShopSlug.toLowerCase() === st.slug.toLowerCase();
-                          return (
-                            <button
-                              key={st.id || st.slug}
-                              type="button"
-                              onClick={() => {
-                                soundEffects.playButtonClick();
-                                onSelectShop(st.slug);
-                                setIsStoreMenuOpen(false);
-                              }}
-                              className={`w-full flex items-center justify-between p-2.5 rounded-xl text-left text-xs transition-colors cursor-pointer ${
-                                isActive
-                                  ? 'bg-indigo-600/30 text-white border border-indigo-500/40 font-bold'
-                                  : 'hover:bg-slate-800 text-slate-200'
-                              }`}
-                            >
-                              <div className="min-w-0 pr-2">
-                                <div className="font-bold truncate">{st.name}</div>
-                                {st.address && (
-                                  <div className="text-[10px] text-slate-400 truncate">{st.address}</div>
-                                )}
-                              </div>
-                              {isActive && <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />}
-                            </button>
-                          );
-                        })}
-
-                        {!loadingStores && publicStores.length === 0 && (
-                          <div className="px-3 py-2 text-[11px] text-slate-400">
-                            No active stores available.
-                          </div>
-                        )}
-                      </div>
-                    </div>
-                  )}
-                </div>
-              )}
-
               {/* Top Banner Menu Dropdown Trigger */}
               <div className="relative" ref={menuRef}>
                 <button

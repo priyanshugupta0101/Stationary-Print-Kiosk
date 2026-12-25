@@ -30,7 +30,9 @@ export function calculateTrialRemaining(shop: {
     };
   }
 
-  const durationDays = shop.plan === 'four_day_trial' ? 4 : (shop.trialDurationDays || 7);
+  const durationDays =
+    shop.trialDurationDays ||
+    (shop.plan === 'four_day_trial' ? 4 : 7);
   const now = Date.now();
 
   const startMs = shop.trialStartDate
@@ -44,15 +46,12 @@ export function calculateTrialRemaining(shop: {
   const msLeft = endMs - now;
   const isExpired = msLeft <= 0;
 
-  // Real-time remaining days calculation:
-  // Elapsed time = now - startMs
-  // If 2 days elapsed on a 4-day plan, days remaining = 4 - 2 = 2 days left
   const elapsedMs = Math.max(0, now - startMs);
-  const elapsedDays = Math.floor(elapsedMs / (24 * 60 * 60 * 1000));
-  const daysLeft = isExpired ? 0 : Math.max(0, durationDays - elapsedDays);
+  const daysLeft = isExpired ? 0 : Math.max(0, Math.ceil(msLeft / (24 * 60 * 60 * 1000)));
   const hoursLeft = isExpired ? 0 : Math.max(0, Math.ceil(msLeft / (60 * 60 * 1000)));
 
-  const totalMs = durationDays * 24 * 60 * 60 * 1000;
+  const totalSpanDays = Math.max(durationDays, Math.ceil((endMs - startMs) / (24 * 60 * 60 * 1000)));
+  const totalMs = Math.max(1, endMs - startMs);
   const progressPercent = isExpired ? 100 : Math.min(100, Math.max(0, Math.round((elapsedMs / totalMs) * 100)));
 
   return {
@@ -60,7 +59,7 @@ export function calculateTrialRemaining(shop: {
     isTrialExpired: isExpired,
     daysLeft,
     hoursLeft,
-    totalDurationDays: durationDays,
+    totalDurationDays: totalSpanDays,
     progressPercent,
   };
 }

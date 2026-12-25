@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { X, Save, Store, CreditCard, DollarSign, Shield, AlertCircle, KeyRound, RefreshCw } from 'lucide-react';
 import { ShopTenant, ShopSettings, ShopStatus, ShopPlan } from '../../types';
 import { doc, setDoc } from 'firebase/firestore';
@@ -44,6 +44,31 @@ export const EditShopModal: React.FC<EditShopModalProps> = ({
 
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    setName(shop.name);
+    setOwnerName(shop.ownerName);
+    setTagline(shop.tagline);
+    setPhone(shop.phone);
+    setEmail(shop.email);
+    setWhatsappNumber(shop.whatsappNumber || shop.phone);
+    setAddress(shop.address);
+    setStatus(shop.status);
+    setPlan(shop.plan);
+    setCurrency(shop.settings.currency || '₹');
+    setBwPrice(shop.settings.bwPricePerPage ?? 2);
+    setColorPrice(shop.settings.colorPricePerPage ?? 10);
+    setA3Multiplier(shop.settings.a3Multiplier ?? 2);
+    setDuplexDiscount(shop.settings.doubleSidedDiscountPercent ?? 10);
+    setSpiralFee(shop.settings.spiralFee ?? 30);
+    setStapleFee(shop.settings.stapleFee ?? 5);
+    setEnableOnlinePayments(shop.settings.enableOnlinePayments !== false);
+    setUpiId(shop.settings.upiId || '');
+    setUpiPayeeName(shop.settings.upiPayeeName || shop.name);
+    setOwnerPin(shop.settings?.ownerPin || (shop as any).ownerPin || '');
+    setError(null);
+  }, [shop.id, isOpen]);
 
   if (!isOpen) return null;
 
@@ -119,9 +144,9 @@ export const EditShopModal: React.FC<EditShopModalProps> = ({
     };
 
     try {
-      // 1. Direct write to real Firestore database (guarantees persistence across devices)
+      // 1. Direct write to real Firestore database (full doc write clears removed trial/suspension fields)
       const targetDocId = shop.id || shop.slug;
-      await setDoc(doc(db, 'shops', targetDocId), JSON.parse(JSON.stringify(updatedShop)), { merge: true });
+      await setDoc(doc(db, 'shops', targetDocId), JSON.parse(JSON.stringify(updatedShop)));
 
       // 2. Sync to backend Express server with safe text parsing (never throw Unexpected token 'T')
       const targetSlugOrId = encodeURIComponent((shop.slug || shop.id || '').trim());

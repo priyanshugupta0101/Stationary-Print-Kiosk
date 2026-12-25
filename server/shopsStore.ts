@@ -123,12 +123,7 @@ export function applyTrialCalculations(shop: ShopTenant): ShopTenant {
   const msLeft = endMs - nowMs;
   const isExpired = msLeft <= 0;
 
-  // Real elapsed days calculation:
-  // If 2 days have passed since trialStartDate on a 4-day plan,
-  // elapsedDays = 2, daysLeft = 4 - 2 = 2 days left.
-  const elapsedMs = Math.max(0, nowMs - startMs);
-  const elapsedDays = Math.floor(elapsedMs / (24 * 60 * 60 * 1000));
-  const daysLeft = isExpired ? 0 : Math.max(0, durationDays - elapsedDays);
+  const daysLeft = isExpired ? 0 : Math.max(0, Math.ceil(msLeft / (24 * 60 * 60 * 1000)));
   const hoursLeft = isExpired ? 0 : Math.max(0, Math.ceil(msLeft / (60 * 60 * 1000)));
 
   shop.isTrialExpired = isExpired;
@@ -317,7 +312,8 @@ export async function createShop(data: {
   ownerPin?: string;
   settings?: Partial<ShopSettings>;
 }): Promise<ShopTenant> {
-  const shops = loadShopsFromDisk();
+  const knownShops = getAllShops();
+  const diskShops = loadShopsFromDisk();
 
   // Compute unique slug
   let slug = (data.slug || data.name)
@@ -328,10 +324,13 @@ export async function createShop(data: {
 
   if (!slug) slug = `shop-${Date.now().toString(36)}`;
 
-  // Ensure unique slug
+  // Ensure unique slug across both disk and Firestore
   let candidateSlug = slug;
   let counter = 1;
-  while (shops.some((s) => s.slug.toLowerCase() === candidateSlug.toLowerCase())) {
+  while (
+    knownShops.some((s) => s.slug.toLowerCase() === candidateSlug.toLowerCase()) ||
+    diskShops.some((s) => s.slug.toLowerCase() === candidateSlug.toLowerCase())
+  ) {
     candidateSlug = `${slug}-${counter}`;
     counter++;
   }
@@ -371,8 +370,9 @@ export async function createShop(data: {
     defaultPrinterId: data.settings?.defaultPrinterId || 'printer_1_laser',
   };
 
-  const isTrial = Boolean(data.isTrial || data.plan === 'free_trial');
-  const trialDurationDays = data.trialDurationDays || 7;
+  const isTrial = Boolean(data.isTrial || data.plan === 'free_trial' || data.plan === 'four_day_trial');
+  const resolvedPlan = data.plan || (isTrial ? 'free_trial' : 'starter');
+  const trialDurationDays = data.trialDurationDays || (resolvedPlan === 'four_day_trial' ? 4 : 7);
   const trialStartDate = data.trialStartDate || now;
   const trialEndsAt =
     data.trialEndsAt ||
@@ -391,7 +391,7 @@ export async function createShop(data: {
     whatsappNumber: settings.whatsappNumber,
     address: settings.shopAddress || '',
     status: isTrial ? 'active' : (data.status || 'active'),
-    plan: isTrial ? 'free_trial' : (data.plan || 'starter'),
+    plan: resolvedPlan,
     isTrial,
     trialStartDate: isTrial ? trialStartDate : undefined,
     trialDurationDays: isTrial ? trialDurationDays : undefined,
@@ -405,8 +405,8 @@ export async function createShop(data: {
 
   newShop = applyTrialCalculations(newShop);
 
-  shops.unshift(newShop);
-  saveShopsToDisk(shops);
+  diskShops.unshift(newShop);
+  saveShopsToDisk(diskShops);
   // Persist permanently in Firestore database
   try {
     await savePersistentShop(newShop);
@@ -504,14 +504,27 @@ export async function updateShop(
   const newStatus = updates.status || current.status;
   mergedSettings.status = newStatus;
   mergedSettings.isSuspended = newStatus === 'suspended';
-  if (updates.suspensionReason !== undefined) {
+  if ('suspensionReason' in updates) {
     mergedSettings.suspensionReason = updates.suspensionReason;
   }
 
-  // Preserve existing trialStartDate so elapsed days calculation remains consistent and accurate
-  const trialStartDate = updates.trialStartDate || current.trialStartDate;
-  if (trialStartDate) {
+  // Respect explicit clearing of trialStartDate/trialEndsAt/subscriptionExpiresAt
+  const trialStartDate = 'trialStartDate' in updates
+    ? updates.trialStartDate
+    : current.trialStartDate;
+  if ('trialStartDate' in updates) {
+    mergedSettings.trialStartDate = updates.trialStartDate;
+  } else if (trialStartDate) {
     mergedSettings.trialStartDate = trialStartDate;
+  }
+  if ('trialEndsAt' in updates) {
+    mergedSettings.trialEndsAt = updates.trialEndsAt;
+  }
+  if ('trialDurationDays' in updates) {
+    mergedSettings.trialDurationDays = updates.trialDurationDays;
+  }
+  if ('subscriptionExpiresAt' in updates) {
+    mergedSettings.subscriptionExpiresAt = updates.subscriptionExpiresAt;
   }
 
   let updated: ShopTenant = {
@@ -526,6 +539,24 @@ export async function updateShop(
     settings: mergedSettings,
     lastActiveAt: new Date().toISOString(),
   };
+
+  if (updated.isTrial === false) {
+    delete updated.trialStartDate;
+    delete updated.trialEndsAt;
+    delete updated.trialDurationDays;
+    delete updated.trialDays;
+    if (updated.settings) {
+      delete updated.settings.trialStartDate;
+      delete updated.settings.trialEndsAt;
+      delete updated.settings.trialDurationDays;
+    }
+  }
+  if (newStatus !== 'suspended') {
+    delete updated.suspensionReason;
+    if (updated.settings) {
+      delete updated.settings.suspensionReason;
+    }
+  }
 
   updated = applyTrialCalculations(updated);
 
@@ -587,18 +618,26 @@ export async function extendShopTrial(
   const newEndsAt = new Date(
     baseTime + additionalDays * 24 * 60 * 60 * 1000
   ).toISOString();
+  const startMs = shop.trialStartDate ? new Date(shop.trialStartDate).getTime() : Date.now();
+  const totalDuration = Math.max(1, Math.ceil((new Date(newEndsAt).getTime() - startMs) / (24 * 60 * 60 * 1000)));
+  const targetPlan = shop.plan === 'four_day_trial' ? 'four_day_trial' : 'free_trial';
 
   return updateShop(slugOrId, {
     isTrial: true,
-    plan: 'free_trial',
+    plan: targetPlan,
+    trialDurationDays: totalDuration,
     trialEndsAt: newEndsAt,
     isTrialExpired: false,
     status: 'active',
+    suspensionReason: undefined,
     settingsUpdates: {
+      plan: targetPlan,
       isTrial: true,
+      trialDurationDays: totalDuration,
       trialEndsAt: newEndsAt,
       isTrialExpired: false,
       isSuspended: false,
+      suspensionReason: undefined,
     },
   });
 }
@@ -698,21 +737,29 @@ export async function updateShopSubscription(
 }
 
 export async function deleteShop(slugOrId: string): Promise<boolean> {
-  const shops = loadShopsFromDisk();
+  const target = await getShopBySlugOrIdAsync(slugOrId);
   const clean = slugOrId.trim().toLowerCase();
+  const shops = loadShopsFromDisk();
   const filtered = shops.filter(
-    (s) => s.slug.toLowerCase() !== clean && s.id.toLowerCase() !== clean
+    (s) =>
+      s.slug.toLowerCase() !== clean &&
+      s.id.toLowerCase() !== clean &&
+      (!target || (s.id !== target.id && s.slug.toLowerCase() !== target.slug.toLowerCase()))
   );
 
-  if (filtered.length === shops.length) return false;
-  saveShopsToDisk(filtered);
-  // Delete permanently from Firestore database
+  const removedFromDisk = filtered.length !== shops.length;
+  if (removedFromDisk) {
+    saveShopsToDisk(filtered);
+  }
+
+  // Delete permanently from Firestore database even if not cached on disk
+  let removedFromFirestore = false;
   try {
-    await deletePersistentShop(clean);
+    removedFromFirestore = await deletePersistentShop(target?.id || slugOrId);
   } catch (err) {
     console.error('CRITICAL: Error deleting shop from Firestore:', err);
   }
-  return true;
+  return Boolean(target || removedFromDisk || removedFromFirestore);
 }
 
 export async function syncShopsWithFirestore(): Promise<ShopTenant[]> {

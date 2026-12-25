@@ -28,69 +28,79 @@ export interface AutoPrintOptions {
  * Pre-configures print layout, page size, orientation, rotation, and color filter in a temporary
  * same-origin frame and executes printing seamlessly.
  */
-export function triggerAutoPrint(
+export async function triggerAutoPrint(
   fileUrl: string,
   originalName: string,
   mimeType?: string,
   options: AutoPrintOptions = {}
 ): Promise<boolean> {
-  return new Promise((resolve) => {
-    try {
-      const orientation = options.orientation || 'portrait';
-      const scale = options.scale || 'fit';
-      const colorMode = options.colorMode || 'bw';
-      const paperSize = options.paperSize || 'A4';
-      const rotation = options.rotation || 0;
-      const copies = Math.max(1, options.copies || 1);
+  try {
+    const orientation = options.orientation || 'portrait';
+    const scale = options.scale || 'fit';
+    const colorMode = options.colorMode || 'bw';
+    const paperSize = options.paperSize || 'A4';
+    const rotation = options.rotation || 0;
 
-      const tagPrefix = options.machineLabel
-        ? `[${options.machineLabel}] `
-        : options.printerMachineProfile === 'machine_2_glossy'
-        ? '[GLOSSY PHOTO FRAME] '
-        : options.printerMachineProfile === 'machine_3_heavy'
-        ? '[HEAVY CARDSTOCK] '
-        : options.printerMachineProfile === 'machine_1_normal'
-        ? '[DOC LASER A4] '
-        : '';
+    const tagPrefix = options.machineLabel
+      ? `[${options.machineLabel}] `
+      : options.printerMachineProfile === 'machine_2_glossy'
+      ? '[GLOSSY PHOTO FRAME] '
+      : options.printerMachineProfile === 'machine_3_heavy'
+      ? '[HEAVY CARDSTOCK] '
+      : options.printerMachineProfile === 'machine_1_normal'
+      ? '[DOC LASER A4] '
+      : '';
 
-      const pageMargin =
-        options.printerMachineProfile === 'machine_2_glossy'
-          ? '0mm'
-          : scale === 'fit'
-          ? '8mm'
-          : '0mm';
+    const pageMargin =
+      options.printerMachineProfile === 'machine_2_glossy'
+        ? '0mm'
+        : scale === 'fit'
+        ? '8mm'
+        : '0mm';
 
-      const isImage =
-        Boolean(mimeType?.startsWith('image/')) ||
-        /\.(png|jpe?g|webp|gif|svg|bmp)$/i.test(originalName);
+    const isImage =
+      Boolean(mimeType?.startsWith('image/')) ||
+      /\.(png|jpe?g|webp|gif|svg|bmp)$/i.test(originalName);
 
-      const isText =
-        Boolean(mimeType?.startsWith('text/')) ||
-        /\.(txt|csv|log|json|md)$/i.test(originalName);
+    const isText =
+      Boolean(mimeType?.startsWith('text/')) ||
+      /\.(txt|csv|log|json|md)$/i.test(originalName);
 
-      // Unique iframe ID for silent background rendering
-      const iframeId = 'copy-auto-print-frame';
-      let iframe = document.getElementById(iframeId) as HTMLIFrameElement | null;
-      if (iframe) {
-        iframe.remove();
+    let textFileBody = '';
+    if (isText) {
+      try {
+        const textRes = await fetch(fileUrl);
+        if (textRes.ok) {
+          textFileBody = await textRes.text();
+        }
+      } catch {
+        textFileBody = '';
       }
+    }
 
-      iframe = document.createElement('iframe');
-      iframe.id = iframeId;
-      iframe.style.position = 'fixed';
-      iframe.style.right = '0';
-      iframe.style.bottom = '0';
-      iframe.style.width = '0';
-      iframe.style.height = '0';
-      iframe.style.border = 'none';
-      iframe.style.visibility = 'hidden';
-      document.body.appendChild(iframe);
+    // Unique iframe ID for silent background rendering
+    const iframeId = 'copy-auto-print-frame';
+    let iframe = document.getElementById(iframeId) as HTMLIFrameElement | null;
+    if (iframe) {
+      iframe.remove();
+    }
 
-      const filterCss = colorMode === 'bw' ? 'filter: grayscale(100%) contrast(1.15);' : '';
-      const rotationCss = rotation !== 0 ? `transform: rotate(${rotation}deg); transform-origin: center center;` : '';
-      const fitCss = scale === 'fit' ? 'max-width: 100%; max-height: 100%; object-fit: contain;' : 'width: auto; height: auto;';
+    iframe = document.createElement('iframe');
+    iframe.id = iframeId;
+    iframe.style.position = 'fixed';
+    iframe.style.right = '0';
+    iframe.style.bottom = '0';
+    iframe.style.width = '0';
+    iframe.style.height = '0';
+    iframe.style.border = 'none';
+    iframe.style.visibility = 'hidden';
+    document.body.appendChild(iframe);
 
-      const htmlContent = `<!DOCTYPE html>
+    const filterCss = colorMode === 'bw' ? 'filter: grayscale(100%) contrast(1.15);' : '';
+    const rotationCss = rotation !== 0 ? `transform: rotate(${rotation}deg); transform-origin: center center;` : '';
+    const fitCss = scale === 'fit' ? 'max-width: 100%; max-height: 100%; object-fit: contain;' : 'width: auto; height: auto;';
+
+    const htmlContent = `<!DOCTYPE html>
 <html>
   <head>
     <meta charset="utf-8">
@@ -144,28 +154,18 @@ export function triggerAutoPrint(
       isImage
         ? `<div class="print-container"><img src="${fileUrl}" alt="${escapeHtml(originalName)}" onload="window.__readyToPrint = true;" /></div>`
         : isText
-        ? `<div class="print-container" style="padding: 20px; font-family: monospace; white-space: pre-wrap; font-size: 13px;">${escapeHtml(fileUrl)}</div>`
+        ? `<div class="print-container" style="align-items: flex-start; justify-content: flex-start; padding: 20px; font-family: monospace; white-space: pre-wrap; font-size: 13px;">${escapeHtml(textFileBody || originalName)}</div>`
         : `<embed src="${fileUrl}#toolbar=0&navpanes=0&scrollbar=0&view=${scale === 'fit' ? 'Fit' : 'FitH'}" type="application/pdf" style="width:100%;height:100%;" />`
     }
-    <script>
-      function executePrint() {
-        try {
-          window.focus();
-          window.print();
-        } catch(e) {}
-      }
-      window.onload = function() {
-        setTimeout(executePrint, 350);
-      };
-    </script>
   </body>
 </html>`;
 
-      if (iframe.contentWindow && iframe.contentDocument) {
-        iframe.contentDocument.open();
-        iframe.contentDocument.write(htmlContent);
-        iframe.contentDocument.close();
+    if (iframe.contentWindow && iframe.contentDocument) {
+      iframe.contentDocument.open();
+      iframe.contentDocument.write(htmlContent);
+      iframe.contentDocument.close();
 
+      await new Promise<void>((res) => {
         setTimeout(() => {
           try {
             iframe?.contentWindow?.focus();
@@ -174,18 +174,19 @@ export function triggerAutoPrint(
             // If iframe direct print blocked by browser security, use popup fallback
             openPrintPopup(htmlContent);
           }
-          resolve(true);
-        }, 500);
-      } else {
-        openPrintPopup(htmlContent);
-        resolve(true);
-      }
-    } catch (err) {
-      console.warn('triggerAutoPrint error, falling back:', err);
-      triggerSystemPrint(fileUrl, originalName, mimeType);
-      resolve(false);
+          res();
+        }, 450);
+      });
+      return true;
     }
-  });
+
+    openPrintPopup(htmlContent);
+    return true;
+  } catch (err) {
+    console.warn('triggerAutoPrint error, falling back:', err);
+    triggerSystemPrint(fileUrl, originalName, mimeType);
+    return false;
+  }
 }
 
 /**

@@ -367,12 +367,23 @@ export async function createExpressApp() {
           });
         }
 
+        const printers = resolveShopPrinters(tenant.settings?.printers || tenant.printers);
+        const defaultPrinterId =
+          tenant.settings?.defaultPrinterId ||
+          tenant.defaultPrinterId ||
+          printers.find((p) => p.isDefault)?.id ||
+          printers[0]?.id;
         const safeSettings = {
           ...DEFAULT_SHOP_SETTINGS,
           ...(tenant.settings || {}),
+          printers,
+          defaultPrinterId,
+          printStationStatus: computePrintStationStatus(tenant),
+          shopName: tenant.settings?.shopName || tenant.name || 'COPY',
           ownerPin: configuredPin,
           shopSlug: tenant.slug,
           shopId: tenant.id,
+          plan: tenant.plan,
           status: tenant.status,
           isSuspended: false,
           isTrial: tenant.isTrial,
@@ -723,10 +734,10 @@ export async function createExpressApp() {
           bwRevenue += price;
         }
 
-        if (job.settings?.doubleSided) doubleSidedJobs++;
-        if (job.settings?.paperSize === 'a3') a3Jobs++;
-        if (job.settings?.staple) stapleJobs++;
-        if (job.settings?.spiral) spiralJobs++;
+        if (job.settings?.duplex === 'double' || job.settings?.doubleSided) doubleSidedJobs++;
+        if (String(job.settings?.paperSize || '').toLowerCase() === 'a3') a3Jobs++;
+        if (job.settings?.binding === 'staple' || job.settings?.staple) stapleJobs++;
+        if (job.settings?.binding === 'spiral' || job.settings?.spiral) spiralJobs++;
 
         if (method === 'upi' || method === 'online' || method === 'gpay' || method === 'qr') {
           onlineRevenue += price;
@@ -1163,9 +1174,6 @@ export async function createExpressApp() {
   app.post(['/api/upload', '/api/upload/', '/api/jobs', '/api/jobs/'], upload.any(), async (req: Request, res: Response) => {
     try {
       const files = (req.files as Express.Multer.File[]) || [];
-      if (!files || files.length === 0) {
-        return res.status(400).json({ error: 'Please select at least one document to upload.' });
-      }
 
       let parsedSettings: any = {};
       try {
@@ -1190,6 +1198,10 @@ export async function createExpressApp() {
           isSuspended: true,
           shopStatus: 'suspended',
         });
+      }
+
+      if (!files || files.length === 0) {
+        return res.status(400).json({ error: 'Please select at least one document to upload.' });
       }
       let shopConfig: any = tenantShop?.settings || {
         bwPricePerPage: 2,
@@ -1239,16 +1251,17 @@ export async function createExpressApp() {
             pageCount = Math.max(1, Number(parsedSettings.estimatedPagesPerDoc) || 1);
           }
 
+          const fileId = `file_${Date.now()}_${idx}`;
           return {
-            id: `file_${Date.now()}_${idx}`,
+            id: fileId,
             originalName: f.originalname,
             mimeType: f.mimetype,
             size: f.size,
             storedFilename: f.filename,
             pageCount,
             filePath: f.path,
-            url: `/api/files/file_${Date.now()}_${idx}`,
-            downloadUrl: `/api/files/file_${Date.now()}_${idx}/download`,
+            url: `/api/files/${fileId}`,
+            downloadUrl: `/api/files/${fileId}/download`,
           };
         })
       );
@@ -1370,21 +1383,22 @@ export async function createExpressApp() {
     }
   });
 
-  // Lookup job by 4-digit OTP (or ID / Phone) - Queries Cloud SQL PostgreSQL in Real-Time!
+  // Lookup job by 4-digit OTP (or ID / Phone) - Scoped by optional ?shop= slug
   app.get(['/api/jobs/lookup/:otp', '/api/jobs/lookup/:otp/'], async (req, res) => {
     const rawParam = req.params.otp.trim();
     const cleanOtp = rawParam.replace(/\D/g, '').trim();
     const targetOtp = cleanOtp || rawParam;
+    const shopFilter = String(req.query.shop || req.headers['x-shop-slug'] || '').trim();
 
     try {
-      // 1. Primary Lookup in Cloud SQL PostgreSQL / Firestore
-      const cloudJob = await lookupCloudPrintJob(targetOtp);
+      // 1. Primary Lookup in Firestore (scoped to shopFilter when provided)
+      const cloudJob = await lookupCloudPrintJob(targetOtp, shopFilter || undefined);
       if (cloudJob) {
         return res.json({ success: true, job: cloudJob });
       }
 
-      // 2. Secondary Lookup in local SQLite
-      if (localDb) {
+      // 2. Secondary Lookup in local SQLite (only when unscoped; sqlite jobs table has no shop column)
+      if (!shopFilter && localDb) {
         const result = localDb.exec(
           `SELECT * FROM print_jobs WHERE otp = ? OR TRIM(otp) = ? OR id = ? OR customer_phone = ? ORDER BY CASE WHEN status = 'pending' THEN 0 WHEN status = 'received' THEN 1 ELSE 2 END, created_at DESC LIMIT 1`,
           [targetOtp, targetOtp, rawParam, rawParam]
@@ -1471,8 +1485,7 @@ export async function createExpressApp() {
         }
       }
 
-      // Return clean JSON instead of 404 to avoid proxy/Cloud Run HTML error page interception
-      return res.json({ success: false, job: null, error: `No active print job found for OTP ${targetOtp}` });
+      return res.status(404).json({ success: false, job: null, error: `No active print job found for OTP ${targetOtp}` });
     } catch (err: any) {
       console.error('OTP lookup error:', err);
       return res.status(500).json({ success: false, error: err.message || 'Lookup failed' });
@@ -2184,7 +2197,7 @@ export async function createExpressApp() {
                 : 'laser_bw';
             return {
               id: `os_${sysName.toLowerCase().replace(/[^a-z0-9]+/g, '_').slice(0, 40)}_${idx}`,
-              name: sysName,
+              name: String(dp.name || sysName).trim(),
               systemPrinterName: sysName,
               type: inferredType,
               paperSizes: ['A4', 'Letter', 'Legal'],
@@ -2220,7 +2233,7 @@ export async function createExpressApp() {
             if (!exists && discoveredNames.has(sysName.toLowerCase())) {
               currentPrinters.push({
                 id: `os_${sysName.toLowerCase().replace(/[^a-z0-9]+/g, '_').slice(0, 40)}_${Date.now().toString(36)}`,
-                name: sysName,
+                name: String(dp.name || sysName).trim(),
                 systemPrinterName: sysName,
                 type: 'laser_bw',
                 paperSizes: ['A4', 'Letter'],
@@ -2277,6 +2290,15 @@ export async function createExpressApp() {
         return res.status(400).json({ success: false, error: 'jobId and files are required to dispatch a print.' });
       }
 
+      const stationStatus = computePrintStationStatus(tenant);
+      if (req.body?.requireConnected && !stationStatus.connected) {
+        return res.json({
+          success: false,
+          agentConnected: false,
+          printStationStatus: stationStatus,
+        });
+      }
+
       const printers = resolveShopPrinters(tenant.settings?.printers || tenant.printers);
       const selectedPrinter =
         printers.find((p) => p.id === printerId) ||
@@ -2313,7 +2335,6 @@ export async function createExpressApp() {
       inMemoryDispatches.set(dispatchId, dispatchObj);
       await savePersistentPrintDispatch(dispatchObj);
 
-      const stationStatus = computePrintStationStatus(tenant);
       res.status(201).json({
         success: true,
         dispatch: dispatchObj,
